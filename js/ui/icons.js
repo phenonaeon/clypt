@@ -1,0 +1,46 @@
+// Hand-drawn style icons (ink outlines, painting colours). 48x48 viewBox.
+const INK = '#1F2826';
+const s = (body) => `<svg viewBox="0 0 48 48" fill="none" stroke="${INK}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+export const ICONS = {
+  brush: s(`<path d="M8 36c6-2 9-10 15-12s8 6 12 4 5-9 6-12" stroke="#FF4F8B" stroke-width="5"/><path d="M8 36c6-2 9-10 15-12s8 6 12 4 5-9 6-12"/>`),
+  harmonic: s(`<path d="M7 38h34" stroke="#FF8A2A" stroke-width="5"/><path d="M7 30h34" stroke="#E8FF3A" stroke-width="4"/><path d="M7 23h34" stroke="#8FE03A" stroke-width="3"/><path d="M7 17h34M7 12h34" stroke="#2C5AA0" stroke-width="2"/><path d="M7 38h34"/>`),
+  spray: s(`<rect x="10" y="20" width="12" height="20" rx="3" fill="#D9BC8C"/><path d="M13 20v-5h6v5M19 15h4"/><g fill="#FF4F8B" stroke="none"><circle cx="30" cy="12" r="2"/><circle cx="36" cy="16" r="1.6"/><circle cx="33" cy="20" r="2.2"/><circle cx="40" cy="11" r="1.4"/><circle cx="39" cy="22" r="1.8"/><circle cx="29" cy="25" r="1.3"/></g>`),
+  eraser: s(`<path d="M10 32l14-16 12 10-12 14H16z" fill="#F7D6DA"/><path d="M17 24l12 10M14 40h24"/>`),
+  vowel: s(`<path d="M10 30c4-12 10-16 14-16s10 4 14 16" stroke="#8FE03A" stroke-width="5"/><path d="M10 30c4-12 10-16 14-16s10 4 14 16"/><circle cx="24" cy="34" r="5" fill="#FF4F8B"/>`),
+  formula: s(`<path d="M14 36c4 0 4-24 10-24M12 22h12" /><path d="M28 24l10 12M38 24L28 36" stroke="#2C5AA0"/>`),
+  pen: s(`<path d="M8 38C14 14 26 40 40 10" stroke="#2C5AA0" stroke-width="4"/><circle cx="8" cy="38" r="3.5" fill="#E8FF3A"/><circle cx="24" cy="26" r="3.5" fill="#E8FF3A"/><circle cx="40" cy="10" r="3.5" fill="#E8FF3A"/>`),
+  text: s(`<path d="M12 12h24M24 12v26" stroke-width="4"/><path d="M18 38h12"/>`),
+  stamp: s(`<rect x="9" y="11" width="30" height="24" rx="3" fill="#A9D4CF"/><circle cx="18" cy="20" r="3.5" fill="#E8FF3A"/><path d="M9 32l10-8 7 5 6-6 7 7"/>`),
+  rect: s(`<rect x="9" y="12" width="30" height="24" rx="2" fill="#FF8A2A"/>`),
+  ellipse: s(`<ellipse cx="24" cy="24" rx="16" ry="11" fill="#8FE03A"/>`),
+  select: s(`<rect x="9" y="11" width="30" height="26" rx="1" stroke-dasharray="4 4"/>`),
+  lasso: s(`<path d="M14 30c-6-6 0-18 12-18s16 8 10 14-14 4-18 6c-3 2 0 8 4 8" stroke-dasharray="4 3"/>`),
+  move: s(`<path d="M24 6v36M6 24h36M24 6l-5 5M24 6l5 5M24 42l-5-5M24 42l5-5M6 24l5-5M6 24l5 5M42 24l-5-5M42 24l-5 5"/>`),
+  slice: s(`<path d="M14 8v32M26 8v32M38 8v32" stroke-dasharray="3 3"/><path d="M8 30c2-8 4-8 6 0s4-14 6-4 4 8 6 0 4-12 6-2 4 6 6 2" stroke="#FF4F8B"/>`),
+  play: s(`<path d="M15 10l24 14-24 14z" fill="#E8FF3A"/>`),
+  stop: s(`<rect x="13" y="13" width="22" height="22" rx="3" fill="#FF4F8B"/>`),
+  loop: s(`<path d="M12 20a10 10 0 0 1 10-8h8M36 28a10 10 0 0 1-10 8h-8"/><path d="M27 8l4 4-4 4M21 32l-4 4 4 4"/>`),
+  undo: s(`<path d="M18 14L10 22l8 8"/><path d="M10 22h18a10 10 0 0 1 0 20h-6"/>`),
+  redo: s(`<path d="M30 14l8 8-8 8"/><path d="M38 22H20a10 10 0 0 0 0 20h6"/>`),
+  tiles: s(`<rect x="8" y="8" width="14" height="14" rx="2" fill="#E8FF3A"/><rect x="26" y="8" width="14" height="14" rx="2" fill="#FF8A2A"/><rect x="8" y="26" width="14" height="14" rx="2" fill="#8FE03A"/><rect x="26" y="26" width="14" height="14" rx="2" fill="#2C5AA0"/>`),
+  eye: s(`<path d="M6 24s7-11 18-11 18 11 18 11-7 11-18 11S6 24 6 24z"/><circle cx="24" cy="24" r="5" fill="#1F2826"/>`),
+  eyeOff: s(`<path d="M6 24s7-11 18-11 18 11 18 11-7 11-18 11S6 24 6 24z" opacity=".35"/><path d="M10 38L38 10"/>`),
+  plus: s(`<path d="M24 10v28M10 24h28" stroke-width="4"/>`),
+  trash: s(`<path d="M12 14h24M18 14V9h12v5M14 14l2 26h16l2-26"/>`),
+  up: s(`<path d="M14 28l10-10 10 10"/>`),
+  down: s(`<path d="M14 20l10 10 10-10"/>`),
+  dup: s(`<rect x="10" y="14" width="20" height="22" rx="2"/><path d="M18 14v-4h20v22h-8"/>`),
+  magnet: s(`<path d="M14 10v14a10 10 0 0 0 20 0V10" stroke-width="6" stroke="#FF4F8B"/><path d="M14 10v6M34 10v6" stroke-width="6" stroke="#D9BC8C"/>`),
+  axes: s(`<path d="M10 38V10M10 38h28"/><path d="M10 10l-4 5M10 10l4 5M38 38l-5-4M38 38l-5 4"/><path d="M16 30c6-12 12-4 18-16" stroke="#FF4F8B"/>`),
+  link: s(`<path d="M20 28l8-8"/><path d="M22 16l4-4a6 6 0 0 1 9 9l-4 4M26 32l-4 4a6 6 0 0 1-9-9l4-4"/>`),
+  unlink: s(`<path d="M22 16l4-4a6 6 0 0 1 9 9l-4 4M26 32l-4 4a6 6 0 0 1-9-9l4-4"/><path d="M14 14l-4-4M34 34l4 4"/>`),
+  leaf: s(`<path d="M10 38C10 20 20 10 38 10c0 18-10 28-28 28z" fill="#1F5A45"/><path d="M10 38L28 20" stroke="#A9D4CF"/>`),
+  dots: s(`<circle cx="12" cy="24" r="3" fill="#1F2826"/><circle cx="24" cy="24" r="3" fill="#1F2826"/><circle cx="36" cy="24" r="3" fill="#1F2826"/>`),
+  close: s(`<path d="M14 14l20 20M34 14L14 34"/>`),
+  rain: s(`<path d="M14 10v8M24 16v8M34 8v8M18 28v8M30 26v8M22 38v4" stroke="#2C5AA0" stroke-width="3"/>`),
+  blur: s(`<path d="M8 24h32" stroke="#FF4F8B" stroke-width="10" opacity=".35"/><path d="M8 24h32" stroke="#FF4F8B" stroke-width="5" opacity=".6"/><path d="M8 24h32" stroke="#FF4F8B"/>`),
+  look: s(`<circle cx="21" cy="21" r="10"/><path d="M28 28l10 10" stroke-width="4"/>`),
+};
+
+export function icon(name) { return ICONS[name] || ICONS.dots; }

@@ -1,0 +1,37 @@
+<title>CLYPT</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Draw your sound. A paint program where the picture is the sound.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="css/app.css">
+
+<div id="app" class="mode-play">
+  <header class="topbar">
+    <div class="brand" aria-label="CLYPT"><span>C</span><span>L</span><span>Y</span><span>P</span><span>T</span></div>
+    <nav class="menubar" id="menubar" aria-label="Menus"></nav>
+    <div class="transport">
+      <button class="playbig" id="play" title="Play / stop (Space)" aria-label="Play"></button>
+      <button class="iconbtn" id="loop" title="Loop (uses the selection if there is one)"></button>
+      <span class="clock lab-only" id="clock">0.00 s</span>
+    </div>
+    <div class="top-right">
+      <button class="iconbtn" id="tiles" title="Split into live tiles, one per layer"></button>
+      <button class="iconbtn" id="link" title="Linked: tiles play together. Unlinked: each tile plays on its own." hidden></button>
+      <div class="modeswitch" role="group" aria-label="Mode">
+        <button id="mode-play" class="on" title="Simple: no numbers">Play</button>
+        <button id="mode-lab" title="Everything: numbers, theory, settings">Lab</button>
+      </div>
+      <button class="iconbtn panel-toggle" id="panel-toggle" title="Layers"></button>
+    </div>
+  </header>
+
+  <div class="optionsbar" id="options"></div>
+  <aside class="toolbar" id="toolbar" aria-label="Tools"></aside>
+  <main class="views" id="views"></main>
+  <aside class="panel" id="panel" aria-label="Layers and details"></aside>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</div>
+
+<script type="module" src="js/main.js"></script>

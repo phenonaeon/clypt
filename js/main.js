@@ -1,0 +1,637 @@
+// CLYPT app: wires the document, tricks, audio, views, UI and storage together.
+import { B, H, SR, FPS, secondsToFrames, panDv } from './config.js';
+import { Doc, Emitter } from './model.js';
+import { registry } from './tricks/registry.js';
+import { BUILTIN } from './tricks/index.js';
+import { createCtx } from './tricks/ctxcore.js';
+import { AudioEngine } from './audio/engine.js';
+import { View } from './views.js';
+import { defaultAxes } from './axes.js';
+import { Tools } from './tools.js';
+import { SCALES, scaleBins, parseScl } from './dsp/tuning.js';
+import { encodeWav } from './dsp/wav.js';
+import { idb } from './store/idb.js';
+import * as io from './store/project-io.js';
+import { h, toast, modal } from './ui/controls.js';
+import { icon } from './ui/icons.js';
+import { buildToolbar, buildOptions, buildPanel } from './ui/panels.js';
+import { buildMenus, openAxes, requestText, openHelp } from './ui/dialogs.js';
+import { drawDemo } from './demo.js';
+
+const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* blocked */ } } };
+
+class App extends Emitter {
+  constructor() {
+    super();
+    this.doc = new Doc();
+    this.registry = registry;
+    this.tools = new Tools(this);
+    this.selection = null; this.clipboard = null; this.overlays = [];
+    this.views = new Map(); this.mainView = null;
+    this.mainLoop = false;
+    this._pan = LS.get('clypt.pan', 0);
+    this.fileHandle = { handle: null };
+    this.ui = { info: (...a) => this.info && this.info(...a), openAxes: (v, a) => openAxes(this, v, a), syncLayerAxes: () => {} };
+    this.api = this.makeApi();
+  }
+
+  // ---- boot --------------------------------------------------------------------------
+  async init() {
+    this.doc.blendLookup = (id) => { const t = registry.get(id); return t && t.kind === 'blend' ? t : registry.get('add'); };
+    const disabled = new Set(LS.get('clypt.disabled', []));
+    for (const url of BUILTIN) {
+      const ts = await registry.loadUrl(url, { builtIn: true });
+      for (const t of ts) if (disabled.has(t.id)) t.enabled = false;
+    }
+    for (const { key, value } of await idb.all('tricks')) {
+      try { await registry.loadSource(value.src, { userId: key, enabled: value.enabled !== false }); }
+      catch (e) { console.warn('Could not load saved trick', key, e); }
+    }
+    this.audio = new AudioEngine(this.doc);
+    this.audio.on((m) => { if (m.type === 'ended') this.emit('transport'); });
+    this.wireDoc();
+    // restore the last picture, or start with the example
+    let restored = false;
+    try {
+      const last = await io.lastProjectId();
+      if (last) { const s = await io.loadSaved(last); if (s) { this.loadProject(s.project, s.undo); restored = true; } }
+    } catch (e) { console.warn('Could not restore', e); }
+    if (!restored) { this.doc.newProject({ seconds: 12 }); drawDemo(this.doc); this.doc.emit('load', this.doc.project); this.firstRun = true; }
+    this.setMode(LS.get('clypt.mode', 'play'), true);
+    buildMenus(this); buildToolbar(this); buildOptions(this); buildPanel(this);
+    this.wireTop(); this.wireKeys(); this.wireDrop();
+    this.tools.select(LS.get('clypt.tool', 'brush'));
+    if (!this.tools.current) this.tools.select('brush');
+    this.on('tool', (t) => LS.set('clypt.tool', t.id));
+    this.on('tuning', () => { this._tunKey = null; this.scheduleSave(); });
+    this.layoutViews();
+    if (this.firstRun) this.showWelcome();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveNow(); });
+    window.addEventListener('pagehide', () => this.saveNow());
+    const loop = (t) => { this.frame(t); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+    window.clypt = this; // handy for the console and tests
+  }
+
+  loadProject(project, undo = []) {
+    for (const l of project.layers) { l.tiled ??= false; if (l.tileAxes === undefined) l.tileAxes = null; }
+    project.settings = { render: { mode: 'tones', glIters: 4 }, tuning: { snap: false, scale: 'pentatonic', root: 60, custom: null }, linked: true, ...project.settings };
+    this.doc.load(project, undo, []);
+  }
+
+  wireDoc() {
+    const doc = this.doc;
+    doc.on('load', () => {
+      this.selection = null; this.overlays = [];
+      this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
+      this.updateComposite(0, doc.F - 1);
+      this.audio.setRender({ ...doc.project.settings.render });
+      for (const [id, v] of this.views) if (id !== 'main') { v.destroy(); this.views.delete(id); }
+      if (this.mainView) { this.mainView.axesState = doc.project.settings.mainAxes || defaultAxes(doc.F); this.mainView.axes.s = this.mainView.axesState; this.mainView.axes.clampRange(doc.F); this.mainView.axes.build(); }
+      this.layoutViews(); this.invalidateAll();
+      this.emit('load');
+    });
+    doc.on('change', ({ id, f0, f1 }) => {
+      this.updateComposite(f0, f1);
+      for (const v of this.views.values()) if (v.kind === 'main' || v.layerId === id) v.invalidate(f0, f1);
+      this.scheduleSave();
+    });
+    doc.on('structure', () => {
+      if (!this.composite || this.composite.L.length !== doc.F * B) this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
+      this.updateComposite(0, doc.F - 1);
+      for (const v of this.views.values()) { v.axes.clampRange(doc.F); v.axes.build(); }
+      this.layoutViews(); this.invalidateAll(); this.scheduleSave();
+    });
+    doc.on('prop', ({ key, id }) => {
+      if (key === 'tiled') this.layoutViews();
+      if (key === 'name') for (const v of this.views.values()) v.updateName();
+      if (key === 'visible' || key === 'blend' || key === 'gain') { const l = doc.layer(id); if (key !== 'gain' || (l && doc.isModifier(l))) { this.updateComposite(0, doc.F - 1); this.invalidateAll(); } }
+      if (key === 'solo' || key === 'visible') this.audio.sendParams();
+      this.scheduleSave();
+    });
+    doc.on('active', () => {
+      this.mainView && this.mainView.invalidate();
+      const t = this.tools.current;
+      if (t && t.onLayerChange) t.onLayerChange(this.tools.ctxFor(null), this.tools.params(t));
+    });
+    doc.on('history', () => this.scheduleSave());
+  }
+
+  updateComposite(f0, f1) {
+    const doc = this.doc, c = this.composite;
+    if (!c) return;
+    const a = f0 * B, z = (f1 + 1) * B;
+    c.L.fill(0, a, z); c.R.fill(0, a, z);
+    for (const l of doc.layers) {
+      if (!l.visible || doc.isModifier(l)) continue;
+      const e = doc.effectiveRows(l.id, f0, f1);
+      for (let k = 0; k < e.L.length; k++) { if (e.L[k] > c.L[a + k]) c.L[a + k] = e.L[k]; if (e.R[k] > c.R[a + k]) c.R[a + k] = e.R[k]; }
+    }
+  }
+  invalidateAll() { for (const v of this.views.values()) v.invalidate(); }
+
+  // ---- views and tiles ---------------------------------------------------------------
+  layoutViews() {
+    const box = document.getElementById('views');
+    if (!this.mainView) { this.mainView = new View(this, { kind: 'main' }); this.views.set('main', this.mainView); }
+    const want = this.doc.layers.filter(l => l.tiled);
+    for (const [id, v] of this.views) if (id !== 'main' && !want.find(l => l.id === id)) { this.audio.dropHead(v.transport); v.destroy(); this.views.delete(id); }
+    const order = [this.mainView];
+    for (const l of want) {
+      let v = this.views.get(l.id);
+      if (!v) { l.tileAxes ||= defaultAxes(this.doc.F); v = new View(this, { kind: 'tile', layerId: l.id, axes: l.tileAxes }); this.views.set(l.id, v); }
+      order.push(v);
+    }
+    const n = order.length, cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
+    box.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    order.forEach(v => { v.updateName(); box.append(v.el); });
+    this.doc.project.settings.tilesOn = want.length > 0;
+    const tb = document.getElementById('tiles'); if (tb) tb.classList.toggle('on', want.length > 0);
+    const lb = document.getElementById('link'); if (lb) { lb.hidden = !want.length; lb.innerHTML = icon(this.linked() ? 'link' : 'unlink'); lb.classList.toggle('on', !this.linked()); }
+    this.syncHeads();
+  }
+  toggleTiles() {
+    const any = this.doc.layers.some(l => l.tiled);
+    for (const l of this.doc.layers) this.doc.setProp(l.id, 'tiled', !any, false);
+    this.layoutViews();
+  }
+  linked() { return this.doc.project.settings.linked !== false; }
+  setLinked(on) {
+    this.doc.project.settings.linked = on;
+    for (const v of this.views.values()) if (v.kind === 'tile') this.audio.stop(v.transport);
+    this.layoutViews();
+    toast(on ? 'Linked: all tiles play together.' : 'Unlinked: each tile has its own play button, loop and speed.');
+  }
+  /** Main head plays every layer except unlinked tiles. */
+  syncHeads() {
+    if (!this.audio) return;
+    const unl = this.linked() ? null : this.doc.layers.filter(l => l.tiled).map(l => l.id);
+    this.audio.head('main', { exclude: unl });
+    for (const v of this.views.values()) if (v.kind === 'tile') this.audio.head(v.transport, { only: [v.layerId] });
+  }
+
+  // ---- transport ---------------------------------------------------------------------
+  headFor(id) { return id === 'main' || this.linked() ? 'main' : id; }
+  async toggleTransport(id = 'main') {
+    const hid = this.headFor(id);
+    if (this.audio.isPlaying(hid)) this.audio.stop(hid);
+    else {
+      this.dismissWelcome();
+      this.syncHeads(); this.updateLoop(hid);
+      const p = this.audio.pos[hid];
+      const props = {};
+      if (!p || p.pos >= this.doc.F * H - 1) props.pos = 0;
+      if (p && p.loop && (p.pos < p.loop[0] || p.pos >= p.loop[1])) props.pos = p.loop[0];
+      await this.audio.play(hid, props);
+    }
+    this.emit('transport');
+  }
+  seek(id, frame, play) {
+    const hid = this.headFor(id);
+    this.audio.head(hid, { pos: Math.max(0, Math.min(this.doc.F - 1, frame)) * H });
+    if (play && !this.audio.isPlaying(hid)) { this.syncHeads(); this.audio.play(hid, {}); this.emit('transport'); }
+  }
+  loopOn(hid) { if (hid === 'main') return this.mainLoop; const v = [...this.views.values()].find(x => x.transport === hid); return !!(v && v.loop); }
+  updateLoop(id) {
+    const hid = this.headFor(id), s = this.selection;
+    const on = id === 'main' || this.linked() ? (id === 'main' ? this.mainLoop : this.loopOn(id) || this.mainLoop) : this.loopOn(hid);
+    const range = s ? [s.f0 * H, (s.f1 + 1) * H] : [0, this.doc.F * H];
+    this.audio.head(hid, { loop: on ? range : null });
+  }
+
+  // ---- per-frame ---------------------------------------------------------------------
+  frame(t) {
+    for (const v of this.views.values()) { v.flush(); v.drawOverlay(t); }
+    const playing = this.audio && this.audio.isPlaying('main');
+    const pb = document.getElementById('play');
+    if (pb && pb.dataset.state !== String(playing)) { pb.dataset.state = String(playing); pb.innerHTML = icon(playing ? 'stop' : 'play'); pb.classList.toggle('playing', playing); pb.setAttribute('aria-label', playing ? 'Stop' : 'Play'); }
+    for (const v of this.views.values()) {
+      if (v.kind !== 'tile') continue;
+      const p = this.audio.isPlaying(this.headFor(v.transport)), b = v.el.querySelector('.v-play');
+      if (b.dataset.state !== String(p)) { b.dataset.state = String(p); b.innerHTML = icon(p ? 'stop' : 'play'); }
+    }
+    const clock = document.getElementById('clock');
+    if (clock && this.isLab()) clock.textContent = `${(this.audio.frameOf('main') / FPS).toFixed(2)} s`;
+  }
+
+  // ---- mode, pan, tuning -------------------------------------------------------------
+  isLab() { return this._mode === 'lab'; }
+  setMode(m, silent) {
+    this._mode = m; LS.set('clypt.mode', m);
+    const app = document.getElementById('app');
+    app.classList.toggle('mode-lab', m === 'lab'); app.classList.toggle('mode-play', m !== 'lab');
+    document.getElementById('mode-play').classList.toggle('on', m !== 'lab');
+    document.getElementById('mode-lab').classList.toggle('on', m === 'lab');
+    if (m !== 'lab' && this.tools.current && this.tools.current.lab) this.tools.select('brush');
+    for (const v of this.views.values()) v.updateName();
+    if (!silent) this.emit('mode', m);
+  }
+  pan() { return this._pan; }
+  setPan(p) { this._pan = p; LS.set('clypt.pan', p); this.emit('pan', p); }
+  tuningBins() {
+    const t = this.doc.project.settings.tuning;
+    const key = `${t.scale}|${t.root}|${t.custom ? t.custom.name : ''}`;
+    if (this._tunKey !== key) {
+      const sc = t.scale === 'custom' && t.custom ? t.custom : SCALES[t.scale] || SCALES.chromatic;
+      this._tun = scaleBins(sc, t.root); this._tunKey = key;
+    }
+    return this._tun;
+  }
+  async loadScl(file) {
+    file ||= await pickFile('.scl');
+    if (!file) return;
+    try {
+      const sc = parseScl(await file.text());
+      const t = this.doc.project.settings.tuning;
+      t.custom = sc; t.scale = 'custom'; t.snap = true;
+      this.emit('tuning'); toast(`Tuning loaded: ${sc.name} (${sc.cents.length} notes per ${Math.round(sc.period)}¢).`);
+    } catch (e) { toast(e.message); }
+  }
+
+  // ---- selection, clipboard ----------------------------------------------------------
+  setSelection(s) {
+    this.selection = s;
+    this.emit('selection', s);
+    const t = this.tools.current;
+    if (t && t.onLayerChange && t.id === 'slice') t.onLayerChange(this.tools.ctxFor(null), this.tools.params(t));
+    if (this.mainLoop) this.updateLoop('main');
+  }
+  selectAll() { this.setSelection({ f0: 0, f1: this.doc.F - 1, b0: 0, b1: B - 1, mask: null }); }
+  activeCtx(sel = this.selection) {
+    const doc = this.doc, lay = doc.active;
+    const c = createCtx({ L: lay.L, R: lay.R, F: doc.F, sel, layers: (id) => doc.layer(id), tuning: { bins: this.tuningBins(), snap: doc.project.settings.tuning.snap }, onTouch: (a, b) => { doc.touch(a, b); doc.changed(lay.id, a, b); } });
+    c.app = this.api;
+    return c;
+  }
+  edit(label, fn) { this.doc.begin(this.doc.active.id, label); try { fn(this.activeCtx()); } finally { this.doc.commit(); } }
+  copy() {
+    const c = this.activeCtx(), r = c.region();
+    this.clipboard = { ...r, mask: c.sel.mask ? c.sel.mask.slice() : null, poly: c.sel.poly };
+    toast('Copied.');
+  }
+  cut() { this.copy(); this.deleteSelection(); }
+  deleteSelection() { this.edit('Delete', (c) => c.clearSelection()); }
+  paste() {
+    const cb = this.clipboard; if (!cb) return;
+    const doc = this.doc;
+    this.edit('Paste', (c) => {
+      for (let i = 0; i < cb.w; i++) for (let j = 0; j < cb.h; j++) {
+        if (cb.mask && !cb.mask[i * cb.h + j]) continue;
+        const f = cb.f0 + i, b = cb.b0 + j; if (f < 0 || f >= doc.F || b < 0 || b >= B) continue;
+        const k = i * cb.h + j;
+        if (cb.L[k] > c.raw.L[f * B + b]) c.raw.L[f * B + b] = cb.L[k];
+        if (cb.R[k] > c.raw.R[f * B + b]) c.raw.R[f * B + b] = cb.R[k];
+      }
+      c.touch(cb.f0, cb.f0 + cb.w - 1);
+    });
+    this.setSelection({ f0: cb.f0, f1: cb.f0 + cb.w - 1, b0: cb.b0, b1: cb.b0 + cb.h - 1, mask: cb.mask, poly: cb.poly });
+    this.tools.select('move');
+    toast('Pasted on top. Drag it where you want it.');
+  }
+  undo() { const e = this.doc.undoOnce(); if (e) toast(`Undid: ${e.label || describe(e)}`, 1400); }
+  redo() { const e = this.doc.redoOnce(); if (e) toast(`Redid: ${e.label || describe(e)}`, 1400); }
+  resetZoom() { for (const v of this.views.values()) v.setAxes({ t0: 0, t1: this.doc.F }); }
+  setLength(secs) {
+    const F = secondsToFrames(secs), old = this.doc.F;
+    if (F === old) return;
+    for (const v of this.views.values()) if (v.axesState.t1 >= old - 1) v.axesState.t1 = F;
+    this.doc.resize(F);
+    toast(`The canvas is now ${secs} seconds long.`);
+  }
+
+  // ---- filters -----------------------------------------------------------------------
+  filterBegin(t) { this.doc.begin(this.doc.active.id, t.name); }
+  filterRevert() { this.doc.revert(); }
+  filterCancel() { this.doc.cancel(); }
+  async filterPreview(t, p) {
+    const token = (this._ftok = (this._ftok || 0) + 1);
+    this.doc.revert();
+    await this.runApply(t, p, token);
+  }
+  async filterApply(t, p) {
+    this.doc.revert();
+    await this.runApply(t, p);
+    const ok = this.doc.commit();
+    if (!ok) toast('That did not change anything here. Try a bigger setting, or select some sound first.');
+  }
+  async runApply(t, p, token) {
+    const doc = this.doc, lay = doc.active, sel = this.selection;
+    if (t.worker && t.url) {
+      const w = this._runner || (this._runner = new Worker(new URL('./tricks/runner.worker.js', import.meta.url), { type: 'module' }));
+      const layers = {};
+      for (const q of t.params) if (q.type === 'layer' && p[q.id]) { const l = doc.layer(p[q.id]); if (l) layers[l.id] = { L: l.L.slice(), R: l.R.slice() }; }
+      const res = await new Promise((resolve) => {
+        w.onmessage = (e) => resolve(e.data);
+        w.postMessage({ url: t.url, id: t.id, L: lay.L.slice(), R: lay.R.slice(), F: doc.F, sel, params: { ...p }, tuning: { bins: this.tuningBins(), snap: doc.project.settings.tuning.snap }, layers });
+      });
+      if (token && token !== this._ftok) return;
+      if (!res.ok) { toast(`The trick "${t.name}" failed: ${res.error}`); return; }
+      const { f0, f1 } = res.touched;
+      if (f1 >= f0) { const a = f0 * B, z = (f1 + 1) * B; lay.L.set(res.L.subarray(a, z), a); lay.R.set(res.R.subarray(a, z), a); doc.touch(f0, f1); doc.changed(lay.id, f0, f1); }
+      return;
+    }
+    const c = createCtx({ L: lay.L, R: lay.R, F: doc.F, sel, params: p, layers: (id) => doc.layer(id), tuning: { bins: this.tuningBins(), snap: doc.project.settings.tuning.snap }, onTouch: (a, b) => doc.touch(a, b) });
+    c.app = this.api;
+    try { await t.apply(c, p); } catch (e) { toast(`The trick "${t.name}" failed: ${e.message}`); console.error(e); }
+    if (c.touched.f1 >= c.touched.f0) doc.changed(lay.id, c.touched.f0, c.touched.f1);
+  }
+  runAnalyser(t, p) {
+    const lay = this.doc.active;
+    const c = createCtx({ L: lay.L, R: lay.R, F: this.doc.F, sel: this.selection, params: p, tuning: { bins: this.tuningBins() } });
+    try { t.apply(c, p); } catch (e) { toast(`"${t.name}" failed: ${e.message}`); }
+    this.overlays = c.overlays.map(data => ({ layerId: lay.id, data }));
+  }
+
+  // ---- geometry helpers for tricks ---------------------------------------------------
+  radiusIn(view, pt, px) {
+    let x = pt.x, y = pt.y;
+    if (x === undefined) [x, y] = view.axes.toPix(pt.frame, pt.bin);
+    const ps = view.axes.pixelScale(x, y), s = px * (view.scale || 1);
+    return { rf: Math.max(0.5, s * ps.df), rb: Math.max(0.6, s * ps.db) };
+  }
+  /** Draw into an offscreen canvas in view pixels and sample it back into the grid. */
+  rasterToGrid(c, view, x, y, w, hgt, draw, o = {}) {
+    w = Math.max(1, Math.round(w)); hgt = Math.max(1, Math.round(hgt));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = hgt;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    draw(g);
+    const data = g.getImageData(0, 0, w, hgt).data;
+    const lum = new Float32Array(w * hgt);
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < w * hgt; i++) {
+      const a = data[i * 4 + 3] / 255;
+      if (o.alpha) lum[i] = a;
+      else { lum[i] = (0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2]) / 255; if (a > 0.5) { sum += lum[i]; cnt++; } lum[i] *= a > 0.5 ? 1 : -1; }
+    }
+    let inv = !!o.invert;
+    if (o.autoInvert && cnt && sum / cnt > 0.55) inv = !inv;
+    const corners = [[x, y], [x + w, y], [x, y + hgt], [x + w, y + hgt]].map(([px, py]) => view.axes.toGrid(px, py));
+    const f0 = Math.max(0, Math.floor(Math.min(...corners.map(q => q.frame)))), f1 = Math.min(this.doc.F - 1, Math.ceil(Math.max(...corners.map(q => q.frame))));
+    const b0 = Math.max(0, Math.floor(Math.min(...corners.map(q => q.bin)))), b1 = Math.min(B - 1, Math.ceil(Math.max(...corners.map(q => q.bin))));
+    const [dl, dr] = panDv(o.pan || 0), s = o.strength ?? 0.8;
+    for (let f = f0; f <= f1; f++) for (let b = b0; b <= b1; b++) {
+      const [px, py] = view.axes.toPix(f + 0.5, b);
+      const ix = Math.floor(px - x), iy = Math.floor(py - y);
+      if (ix < 0 || iy < 0 || ix >= w || iy >= hgt) continue;
+      let v = lum[iy * w + ix];
+      if (v < 0) continue; // transparent
+      if (inv && !o.alpha) v = 1 - v;
+      v *= s;
+      if (v < 0.05) continue;
+      const k = f * B + b;
+      if (v + dl > c.raw.L[k]) c.raw.L[k] = v + dl;
+      if (v + dr > c.raw.R[k]) c.raw.R[k] = v + dr;
+    }
+    if (f1 >= f0) c.touch(f0, f1);
+  }
+
+  makeApi() {
+    const app = this;
+    return {
+      toast, redraw: () => {}, blip: (p) => app.audio.blip(p), pan: () => app.pan(),
+      radiusIn: (v, pt, px) => app.radiusIn(v, pt, px),
+      edit: (label, fn) => app.edit(label, fn),
+      rasterToGrid: (...a) => app.rasterToGrid(...a),
+      requestText: (prompt, cb, e) => requestText(app, prompt, cb, e),
+      pickImage: () => pickImage(),
+      getSelection: () => app.selection, setSelection: (s) => app.setSelection(s),
+      begin: (label) => app.doc.begin(app.doc.active.id, label), revert: () => app.doc.revert(), commit: () => app.doc.commit(),
+      touch: (a, b) => { app.doc.touch(a, b); app.doc.changed(app.doc.active.id, a, b); },
+      layerCtx: (sel) => app.activeCtx(sel), activeLayer: () => app.doc.active,
+      setTool: (id) => app.tools.select(id),
+    };
+  }
+
+  // ---- saving, opening, importing, exporting -----------------------------------------
+  scheduleSave() { clearTimeout(this._saveT); this._saveT = setTimeout(() => this.saveNow(), 2500); }
+  async saveNow() {
+    clearTimeout(this._saveT);
+    if (!this.doc.project || this._saving) return;
+    this._saving = true;
+    try { await io.autosave(this.doc.project, this.doc.undo, this.thumb()); }
+    catch (e) { console.warn('Autosave failed', e); }
+    finally { this._saving = false; }
+  }
+  thumb() {
+    try {
+      const src = this.mainView.spec, c = document.createElement('canvas'); c.width = 240; c.height = 135;
+      c.getContext('2d').drawImage(src, 0, 0, 240, 135);
+      return c.toDataURL('image/jpeg', 0.7);
+    } catch { return null; }
+  }
+  async listProjects() { return io.listProjects(); }
+  async openProject(id) {
+    await this.saveNow();
+    const s = await io.loadSaved(id);
+    if (!s) { toast('That picture could not be opened.'); return; }
+    this.stopAll(); this.fileHandle = { handle: null };
+    this.loadProject(s.project, s.undo);
+    toast(`Opened “${s.project.name}”.`);
+  }
+  async deleteProject(id) { await io.deleteProject(id); if (id === this.doc.project.id) toast('Deleted from this browser. The picture on screen stays until you close it.'); }
+  async newProject({ seconds = 12, name, demo = false } = {}) {
+    await this.saveNow();
+    this.stopAll(); this.fileHandle = { handle: null };
+    this.doc.newProject({ seconds, name });
+    if (demo) drawDemo(this.doc);
+    this.doc.emit('load', this.doc.project);
+    this.saveNow();
+  }
+  stopAll() { for (const id of Object.keys(this.audio.pos)) this.audio.stop(id); this.emit('transport'); }
+
+  async saveFile(asNew) {
+    const name = `${(this.doc.project.name || 'clypt').replace(/[^\w\- ]+/g, '').trim() || 'clypt'}.clypt`;
+    const userTricks = (await idb.all('tricks')).map(({ value }) => ({ name: value.name, src: value.src }));
+    const blob = await io.toFileBlob(this.doc.project, this.doc.undo, { tricks: userTricks });
+    if (asNew) this.fileHandle = { handle: null };
+    const r = await io.saveBlob(blob, name, this.fileHandle);
+    this.reportSave(r, name);
+  }
+  reportSave(r, name) {
+    if (r === 'saved') toast(`Saved ${name}.`);
+    else if (r === 'downloaded') toast(`Downloaded ${name}.`);
+    else if (r === 'blocked') toast('This preview cannot save files. Your work is still kept in this browser. Open CLYPT from its own folder to save files.', 6000);
+  }
+  async openFile(file) {
+    file ||= await pickFile('.clypt');
+    if (!file) return;
+    try {
+      const { project, undo, header } = await io.fromFile(file);
+      await this.saveNow();
+      this.stopAll(); this.fileHandle = { handle: null };
+      this.loadProject(project, undo);
+      toast(`Opened “${project.name}”.`);
+      const missing = (header.tricks || []).filter(t => t.src);
+      if (missing.length) this.offerTricks(missing);
+    } catch (e) { toast(e.message || 'That file could not be opened.'); console.error(e); }
+  }
+  offerTricks(list) {
+    const box = modal(h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
+      h('h2', {}, 'This picture came with tricks'),
+      h('p', { style: 'margin:0;line-height:1.5' }, `It includes ${list.length} trick file${list.length > 1 ? 's' : ''} (${list.map(t => t.name).join(', ')}). Tricks are code. Only load them if you trust whoever made this file.`),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => box.close() }, 'No thanks'), h('button', { class: 'btn primary', onclick: async () => { box.close(); for (const t of list) await this.addUserTrick(t.src, t.name); } }, 'Load them'))));
+  }
+  async importSound(file) {
+    file ||= await pickFile('audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aiff');
+    if (!file) return;
+    toast('Listening to your sound…');
+    try {
+      await this.audio.resume();
+      let buf = await this.audio.ctx.decodeAudioData(await file.arrayBuffer());
+      if (buf.sampleRate !== SR) {
+        const off = new OfflineAudioContext(Math.min(2, buf.numberOfChannels), Math.ceil(buf.duration * SR), SR);
+        const s = off.createBufferSource(); s.buffer = buf; s.connect(off.destination); s.start(); buf = await off.startRendering();
+      }
+      const need = Math.min(60, Math.ceil(buf.duration + 0.25));
+      if (need * FPS > this.doc.F) this.setLength(need);
+      const F = this.doc.F, len = F * H;
+      const pcmL = new Float32Array(len); pcmL.set(buf.getChannelData(0).subarray(0, len));
+      let pcmR = pcmL;
+      if (buf.numberOfChannels > 1) { pcmR = new Float32Array(len); pcmR.set(buf.getChannelData(1).subarray(0, len)); }
+      const res = await this.audio.analyse(pcmL, pcmR, F);
+      this.doc.addLayer({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Sound', L: res.L, R: res.R, source: { pcmL, pcmR, baseL: res.L.slice(), baseR: res.R.slice() } });
+      toast('Here it is. Parts you leave alone play the original recording exactly; parts you paint on are rebuilt from the picture.', 6000);
+    } catch (e) { toast('That sound could not be read. Try a WAV or MP3 file.'); console.error(e); }
+  }
+  async importPicture(file) {
+    const img = await pickImage(file);
+    if (!img) return;
+    const lay = this.doc.addLayer({ name: 'Picture' });
+    const v = this.mainView, W = v.spec.width, Hh = v.spec.height;
+    this.doc.begin(lay.id, 'Picture');
+    const c = this.activeCtx(null);
+    this.rasterToGrid(c, v, 0, 0, W, Hh, (g) => { const ar = img.width / img.height; let w = W, hh = W / ar; if (hh > Hh) { hh = Hh; w = Hh * ar; } g.drawImage(img, (W - w) / 2, (Hh - hh) / 2, w, hh); }, { strength: 0.85, autoInvert: true, pan: 0 });
+    this.doc.commit();
+    toast('Your picture is now a sound. Bright parts are loud.');
+  }
+  async exportWav(onlyLayer) {
+    const r = await this.audio.mixdown(onlyLayer ? this.doc.active.id : null);
+    const blob = encodeWav(r.L, r.R, SR);
+    const name = `${(onlyLayer ? this.doc.active.name : this.doc.project.name || 'clypt').replace(/[^\w\- ]+/g, '').trim() || 'clypt'}.wav`;
+    this.reportSave(await io.saveBlob(blob, name, null, [{ description: 'WAV sound', accept: { 'audio/wav': ['.wav'] } }]), name);
+  }
+  async exportPng() {
+    const blob = await new Promise(res => this.mainView.spec.toBlob(res, 'image/png'));
+    const name = `${(this.doc.project.name || 'clypt').replace(/[^\w\- ]+/g, '').trim() || 'clypt'}.png`;
+    this.reportSave(await io.saveBlob(blob, name, null, [{ description: 'PNG picture', accept: { 'image/png': ['.png'] } }]), name);
+  }
+
+  // ---- user tricks -------------------------------------------------------------------
+  async loadTrickFile(file) {
+    file ||= await pickFile('.js,.mjs,text/javascript');
+    if (!file) return;
+    await this.addUserTrick(await file.text(), file.name);
+  }
+  async addUserTrick(src, name) {
+    const userId = `u-${name}-${src.length}`;
+    try {
+      const ts = await registry.loadSource(src, { userId });
+      await idb.put('tricks', userId, { src, name, enabled: true });
+      toast(`Loaded ${ts.map(t => `“${t.name}”`).join(', ')}. ${ts.some(t => ['brush', 'shape', 'tool'].includes(t.kind)) ? 'Find it in the toolbar.' : ts.some(t => t.kind === 'blend') ? 'Find it in the layer blend menu.' : 'Find it in the Filters menu.'}`, 5000);
+      if (ts.some(t => t.kind === 'blend')) this.doc.emit('structure');
+    } catch (e) { toast(`That trick could not be loaded: ${e.message}`, 6000); }
+  }
+  async removeUserTrick(t) {
+    for (const x of registry.list(null, { includeDisabled: true })) if (x.userId === t.userId) registry.unregister(x.id);
+    await idb.del('tricks', t.userId);
+  }
+  async setTrickEnabled(t, on) {
+    registry.setEnabled(t.id, on);
+    if (t.builtIn) { const d = new Set(LS.get('clypt.disabled', [])); on ? d.delete(t.id) : d.add(t.id); LS.set('clypt.disabled', [...d]); }
+    else { const rec = await idb.get('tricks', t.userId); if (rec) await idb.put('tricks', t.userId, { ...rec, enabled: on }); }
+    if (!on && this.tools.current === t) this.tools.select('brush');
+  }
+
+  // ---- wiring ------------------------------------------------------------------------
+  wireTop() {
+    const $ = (id) => document.getElementById(id);
+    $('play').onclick = () => this.toggleTransport('main');
+    $('loop').innerHTML = icon('loop');
+    $('loop').onclick = () => { this.mainLoop = !this.mainLoop; $('loop').classList.toggle('on', this.mainLoop); this.updateLoop('main'); };
+    $('tiles').innerHTML = icon('tiles'); $('tiles').onclick = () => this.toggleTiles();
+    $('link').onclick = () => this.setLinked(!this.linked());
+    $('mode-play').onclick = () => this.setMode('play');
+    $('mode-lab').onclick = () => this.setMode('lab');
+    $('panel-toggle').innerHTML = icon('leaf');
+    $('panel-toggle').onclick = () => $('panel').classList.toggle('open');
+  }
+  wireKeys() {
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+      if (document.querySelector('.modal')) return;
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (e.key === 'Enter' || e.key === 'Escape') { if (this.tools.key(e.key)) { e.preventDefault(); return; } if (e.key === 'Escape') this.setSelection(null); return; }
+      if (e.code === 'Space') { e.preventDefault(); this.toggleTransport('main'); return; }
+      if (mod) {
+        if (k === 'z' && e.shiftKey || k === 'y') { e.preventDefault(); this.redo(); }
+        else if (k === 'z') { e.preventDefault(); this.undo(); }
+        else if (k === 'c') { e.preventDefault(); this.copy(); }
+        else if (k === 'x') { e.preventDefault(); this.cut(); }
+        else if (k === 'v') { e.preventDefault(); this.paste(); }
+        else if (k === 'a') { e.preventDefault(); this.selectAll(); }
+        else if (k === 'd') { e.preventDefault(); this.setSelection(null); }
+        else if (k === 's') { e.preventDefault(); this.saveFile(e.shiftKey); }
+        else if (k === 'o') { e.preventDefault(); this.openFile(); }
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelection(); return; }
+      if (e.key === '`') { this.setMode(this.isLab() ? 'play' : 'lab'); return; }
+      if (e.key === '0') { this.resetZoom(); return; }
+      const t = registry.list(['brush', 'shape', 'tool']).find(x => x.key === k && (!x.lab || this.isLab()));
+      if (t) this.tools.select(t.id);
+    });
+  }
+  wireDrop() {
+    let hint = null;
+    const show = (on) => { if (on && !hint) { hint = h('div', { class: 'drop-hint' }, 'Drop a sound, a picture, a .clypt file, a trick or a .scl tuning'); document.body.append(hint); } if (!on && hint) { hint.remove(); hint = null; } };
+    window.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); show(true); } else if (e.dataTransfer.types.includes('text/clypt-layer')) e.preventDefault(); });
+    window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) show(false); });
+    window.addEventListener('drop', async (e) => {
+      show(false);
+      const lid = e.dataTransfer.getData('text/clypt-layer');
+      if (lid) { e.preventDefault(); if (e.target.closest('#views')) this.doc.setProp(lid, 'tiled', true); return; }
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      e.preventDefault();
+      const n = f.name.toLowerCase();
+      if (n.endsWith('.clypt')) this.openFile(f);
+      else if (n.endsWith('.js') || n.endsWith('.mjs')) this.loadTrickFile(f);
+      else if (n.endsWith('.scl')) this.loadScl(f);
+      else if (f.type.startsWith('image/')) this.importPicture(f);
+      else if (f.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aiff?)$/.test(n)) this.importSound(f);
+      else toast('CLYPT does not know that kind of file.');
+    });
+  }
+  showWelcome() {
+    const stage = this.mainView.stage;
+    this.welcome = h('div', { class: 'welcome', html: `${icon('play')}<span>Press play to hear the example. Then draw!</span>` });
+    stage.append(this.welcome);
+    this.doc.on('change', () => this.dismissWelcome());
+  }
+  dismissWelcome() { if (this.welcome) { this.welcome.remove(); this.welcome = null; } }
+}
+
+function describe(e) { return { add: 'new layer', remove: 'delete layer', move: 'move layer', prop: `layer ${e.key}`, resize: 'canvas length' }[e.type] || 'edit'; }
+
+function pickFile(accept) {
+  return new Promise((res) => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept;
+    inp.onchange = () => res(inp.files[0] || null);
+    inp.addEventListener('cancel', () => res(null));
+    inp.click();
+  });
+}
+async function pickImage(file) {
+  file ||= await pickFile('image/*');
+  if (!file) return null;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; }).catch(() => null);
+  if (!img.width) { toast('That picture could not be opened.'); return null; }
+  return img;
+}
+
+const app = new App();
+app.init().catch((e) => { console.error(e); toast(`CLYPT could not start: ${e.message}`, 10000); });
+void openHelp;
