@@ -108,10 +108,13 @@ export function openRhythms(app) {
     stopPreview(); resetPlay();
     const t = app.registry.get('rhythm');
     const bpm = bpmOverride || r.bpm;
-    if (newLayer) app.doc.addLayer({ name: r.name.slice(0, 24) });
-    const p = { ...app.tools.params(t), rhythm: r.id.startsWith('euclid') ? 'euclid' : r.id, bpm, tune };
-    if (r.id.startsWith('euclid')) { const [, k, n, rot] = r.id.split('-').map(Number); Object.assign(p, { ek: k, en: n, er: rot }); }
-    app.filterBegin(t); await app.filterApply(t, p);
+    app.doc.beginGroup(`Put in ${r.name}`); // one undo step for layer + drums
+    try {
+      if (newLayer) app.doc.addLayer({ name: r.name.slice(0, 24) });
+      const p = { ...app.tools.params(t), rhythm: r.id.startsWith('euclid') ? 'euclid' : r.id, bpm, tune };
+      if (r.id.startsWith('euclid')) { const [, k, n, rot] = r.id.split('-').map(Number); Object.assign(p, { ek: k, en: n, er: rot }); }
+      app.filterBegin(t); await app.filterApply(t, p);
+    } finally { app.doc.endGroup(); }
     const s = app.selection;
     app.doc.project.settings.grid = { bpm, beat: r.beat, steps: r.steps, groups: r.groups, f0: s ? s.f0 : 0, name: r.name };
     app.emit('grid');

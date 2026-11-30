@@ -45,6 +45,9 @@ export function buildMenus(app) {
     ],
     View: () => [
       item('Axes and scales…', () => openAxes(app, app.mainView, document.querySelector('.view-main .v-axes'))),
+      item(app.mainLoop ? 'Stop looping' : 'Loop', () => document.getElementById('loop').click()),
+      item('Studio view (full screen)', () => document.getElementById('studio').click(), 'F'),
+      item('Live mode', () => document.getElementById('live').click(), 'Shift+L'),
       item(app.doc.project.settings.tilesOn ? 'Back to one canvas' : 'Split into tiles', () => app.toggleTiles()),
       item(app.linked() ? 'Unlink tiles (each plays alone)' : 'Link tiles (play together)', () => app.setLinked(!app.linked())),
       item('Show everything (reset zoom)', () => app.resetZoom(), '0'),
@@ -84,7 +87,29 @@ export function buildMenus(app) {
     m.append(btn, dd);
     bar.append(m);
   }
-  document.addEventListener('pointerdown', (e) => { if (!bar.contains(e.target)) closeAll(); });
+  document.addEventListener('pointerdown', (e) => { if (!bar.contains(e.target) && !e.target.closest('#menu-toggle')) closeAll(); });
+
+  // keyboard: arrows move between menus and items, Esc closes back to the menu name
+  const tops = () => [...bar.querySelectorAll(':scope > .menu > button')];
+  const items = (m) => [...m.querySelectorAll('.dropdown button:not(:disabled)')];
+  const openAt = (m, focusFirst) => { const b = m.querySelector(':scope > button'); if (!m.classList.contains('open')) b.click(); if (focusFirst) items(m)[0]?.focus(); else b.focus(); };
+  bar.addEventListener('keydown', (e) => {
+    const m = e.target.closest('.menu'); if (!m) return;
+    const top = m.querySelector(':scope > button'), onTop = e.target === top;
+    const ts = tops(), ti = ts.indexOf(top);
+    const go = (d) => { const next = ts[(ti + d + ts.length) % ts.length].parentElement; const wasOpen = m.classList.contains('open'); closeAll(); if (wasOpen) openAt(next, true); else next.querySelector(':scope > button').focus(); };
+    if (e.key === 'ArrowRight') { e.preventDefault(); go(1); return; }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); return; }
+    if (onTop && (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); openAt(m, true); return; }
+    if (!onTop && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      const its = items(m), i = its.indexOf(e.target);
+      its[(i + (e.key === 'ArrowDown' ? 1 : -1) + its.length) % its.length]?.focus();
+      return;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAll(); top.focus(); return; }
+    if (e.key === 'Tab') closeAll();
+  });
 }
 
 export function openFilter(app, t) {

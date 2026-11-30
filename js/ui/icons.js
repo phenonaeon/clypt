@@ -42,6 +42,7 @@ export const ICONS = {
   blur: s(`<path d="M8 24h32" stroke="#FF4F8B" stroke-width="10" opacity=".35"/><path d="M8 24h32" stroke="#FF4F8B" stroke-width="5" opacity=".6"/><path d="M8 24h32" stroke="#FF4F8B"/>`),
   drum: s(`<ellipse cx="24" cy="17" rx="15" ry="6" fill="#E8FF3A"/><path d="M9 17v14c0 3.3 6.7 6 15 6s15-2.7 15-6V17" fill="#FF8A2A"/><path d="M9 31c0 3.3 6.7 6 15 6s15-2.7 15-6"/><path d="M14 22l6 12M34 22l-6 12M24 23v14"/><path d="M30 4l-6 11M40 6l-11 10" stroke-width="3"/>`),
   mic: s(`<rect x="17" y="6" width="14" height="24" rx="7" fill="#FF4F8B"/><path d="M11 22a13 13 0 0 0 26 0M24 35v7M17 42h14"/>`),
+  menu: s(`<path d="M10 14h28M10 24h28M10 34h28" stroke-width="4"/>`),
   beat: s(`<path d="M17 40L22 8h4l5 32z" fill="#D9BC8C"/><path d="M13 40h22"/><path d="M24 30L35 12" stroke="#FF4F8B" stroke-width="3"/><circle cx="35" cy="12" r="3" fill="#FF4F8B"/>`),
   full: s(`<path d="M8 18V8h10M30 8h10v10M40 30v10H30M18 40H8V30" stroke-width="3"/>`),
   live: s(`<rect x="7" y="7" width="15" height="15" rx="3" fill="#FF4F8B"/><rect x="26" y="7" width="15" height="15" rx="3" fill="#E8FF3A"/><rect x="7" y="26" width="15" height="15" rx="3" fill="#8FE03A"/><rect x="26" y="26" width="15" height="15" rx="3" fill="#2C5AA0"/><circle cx="33.5" cy="33.5" r="3" fill="#fff" stroke="none"/>`),

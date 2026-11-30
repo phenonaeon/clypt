@@ -17,7 +17,11 @@ export function pack(project, undo = [], extra = {}) {
     L: ref(l.L), R: ref(l.R),
     source: l.source ? { pcmL: ref(l.source.pcmL), pcmR: l.source.pcmR === l.source.pcmL ? 'L' : ref(l.source.pcmR), baseL: ref(l.source.baseL), baseR: ref(l.source.baseR) } : null,
   }));
-  const u = undo.slice(-UNDO_KEEP).filter(e => e.type === 'grid' || e.type === 'prop').map(e => e.type === 'grid'
+  // keep only the unbroken run of paint/property steps since the last structural change
+  // (resizes, added/removed layers, groups are not stored, and steps before them may no longer fit)
+  let start = undo.length;
+  while (start > 0 && (undo[start - 1].type === 'grid' || undo[start - 1].type === 'prop')) start--;
+  const u = undo.slice(Math.max(start, undo.length - UNDO_KEEP)).map(e => e.type === 'grid'
     ? { type: 'grid', label: e.label, id: e.id, f0: e.f0, f1: e.f1, before: { L: ref(e.before.L), R: ref(e.before.R) }, after: { L: ref(e.after.L), R: ref(e.after.R) } }
     : { ...e });
   const header = { app: 'CLYPT', version: 1, saved: Date.now(), project: { ...project, layers }, undo: u, ...extra };
@@ -54,6 +58,10 @@ export function markDirty(track, lid, f0, f1) {
   if (!s) track.dirty.set(lid, (s = new Set()));
   for (let c = Math.floor(f0 / CHUNK); c <= Math.floor(f1 / CHUNK); c++) s.add(c);
 }
+function markBack(track, id, marks) {
+  if (marks === 'all') { track.dirty.set(id, 'all'); return; }
+  for (const c of marks) markDirty(track, id, c * CHUNK, c * CHUNK);
+}
 export const newTrack = () => ({ dirty: new Map(), saved: new Set(), savedSrc: new Set() });
 function headerOf(project) {
   const layers = project.layers.map(l => ({ id: l.id, name: l.name, gain: l.gain, visible: l.visible, solo: l.solo, blend: l.blend, tiled: l.tiled, tileAxes: l.tileAxes || null, hasSource: !!l.source, mono: !!(l.source && l.source.pcmR === l.source.pcmL) }));
@@ -67,30 +75,42 @@ function headerOf(project) {
 export async function autosave(project, track, { undo = null, thumb = null } = {}) {
   const pid = project.id, F = project.F, nC = Math.ceil(F / CHUNK);
   const live = new Set(project.layers.map(l => l.id));
+  // build every write first (no awaits), then commit them in one transaction
+  const ops = [], doneLayers = [], doneSrc = [], gone = [];
   for (const l of project.layers) {
     const d = track.dirty.get(l.id);
     const chunks = !track.saved.has(l.id) || d === 'all' ? [...Array(nC).keys()] : d ? [...d].filter(c => c < nC) : [];
     for (const c of chunks) {
       const a = c * CHUNK * B, z = Math.min(F, (c + 1) * CHUNK) * B;
-      if (!(await idb.put('layers', ckey(pid, l.id, c), { L: l.L.slice(a, z), R: l.R.slice(a, z) }))) return false;
+      ops.push({ store: 'layers', key: ckey(pid, l.id, c), val: { L: l.L.slice(a, z), R: l.R.slice(a, z) } });
     }
-    if (chunks.length || !track.saved.has(l.id)) { track.saved.add(l.id); track.dirty.delete(l.id); }
+    // take the dirty marks now; edits made while this save runs start a fresh set
+    if (d !== undefined) track.dirty.delete(l.id);
+    if (chunks.length || !track.saved.has(l.id)) doneLayers.push({ id: l.id, dirty: d });
     if (l.source && !track.savedSrc.has(l.id)) {
       const s = l.source;
-      if (!(await idb.put('layers', `${lkey(pid, l.id)}/src`, { pcmL: s.pcmL, pcmR: s.pcmR === s.pcmL ? null : s.pcmR, baseL: s.baseL, baseR: s.baseR }))) return false;
-      track.savedSrc.add(l.id);
+      ops.push({ store: 'layers', key: `${lkey(pid, l.id)}/src`, val: { pcmL: s.pcmL, pcmR: s.pcmR === s.pcmL ? null : s.pcmR, baseL: s.baseL, baseR: s.baseR } });
+      doneSrc.push(l.id);
     }
   }
-  for (const id of [...track.saved]) if (!live.has(id)) { await deleteLayerRecords(pid, id); track.saved.delete(id); track.savedSrc.delete(id); }
+  for (const id of track.saved) if (!live.has(id)) {
+    gone.push(id);
+    for (let c = 0; c < MAX_CHUNKS; c++) ops.push({ store: 'layers', key: ckey(pid, id, c), del: true });
+    ops.push({ store: 'layers', key: `${lkey(pid, id)}/src`, del: true });
+  }
   if (undo) {
     const { header, blobs } = pack({ ...project, layers: [] }, undo);
-    await idb.put('layers', `${pid}/undo`, { undo: header.undo, blobs });
+    ops.push({ store: 'layers', key: `${pid}/undo`, val: { undo: header.undo, blobs } });
   }
-  const rec = { header: headerOf(project), name: project.name, updated: project.updated, v: 2 };
-  if (thumb) rec.thumb = thumb; else { const old = await idb.get('projects', pid); if (old && old.thumb) rec.thumb = old.thumb; }
-  const ok = await idb.put('projects', pid, rec);
-  await idb.put('meta', 'last', pid);
-  return !!ok;
+  ops.push({ store: 'projects', key: pid, val: { header: headerOf(project), name: project.name, updated: project.updated, v: 2 } });
+  if (thumb) ops.push({ store: 'meta', key: `thumb:${pid}`, val: thumb });
+  ops.push({ store: 'meta', key: 'last', val: pid });
+  const ok = await idb.batch(ops);
+  if (!ok) { for (const { id, dirty } of doneLayers) if (dirty) markBack(track, id, dirty); return false; }
+  for (const { id } of doneLayers) track.saved.add(id);
+  for (const id of doneSrc) track.savedSrc.add(id);
+  for (const id of gone) { track.saved.delete(id); track.savedSrc.delete(id); }
+  return true;
 }
 
 /** Load a saved picture. Returns { project, undo, track } (track says what is already stored). */
@@ -129,8 +149,12 @@ export async function loadSaved(id) {
 export async function lastProjectId() { return idb.get('meta', 'last'); }
 export async function listProjects() {
   const all = await idb.all('projects');
-  return all.map(({ key, value }) => ({ id: key, name: value.name, updated: value.updated, thumb: value.thumb, seconds: value.header?.project ? Math.round(value.header.project.F / 86.13) : 0 }))
-    .sort((a, b) => b.updated - a.updated);
+  const out = [];
+  for (const { key, value } of all) {
+    const thumb = (await idb.get('meta', `thumb:${key}`)) || value.thumb || null;
+    out.push({ id: key, name: value.name, updated: value.updated, thumb, seconds: value.header?.project ? Math.round(value.header.project.F / 86.13) : 0 });
+  }
+  return out.sort((a, b) => b.updated - a.updated);
 }
 async function deleteLayerRecords(pid, lid) {
   for (let c = 0; c < MAX_CHUNKS; c++) await idb.del('layers', ckey(pid, lid, c));
@@ -140,6 +164,7 @@ export async function deleteProject(id) {
   const rec = await idb.get('projects', id);
   for (const m of rec?.header?.project?.layers || []) await deleteLayerRecords(id, m.id);
   await idb.del('layers', `${id}/undo`);
+  await idb.del('meta', `thumb:${id}`);
   return idb.del('projects', id);
 }
 

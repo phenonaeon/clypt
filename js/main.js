@@ -71,8 +71,9 @@ class App extends Emitter {
     this.on('tuning', () => { this._tunKey = null; this.scheduleSave(); });
     this.layoutViews();
     if (this.firstRun) this.showWelcome();
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveNow(); });
-    window.addEventListener('pagehide', () => this.saveNow());
+    // leaving the page: start the save right away, even if another one is still running
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveNow(true, true); });
+    window.addEventListener('pagehide', () => this.saveNow(true, true));
     const loop = (t) => { this.frame(t); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
     window.clypt = this; // handy for the console and tests
@@ -504,23 +505,23 @@ class App extends Emitter {
   }
 
   // ---- saving, opening, importing, exporting -----------------------------------------
-  /** Autosave a few seconds after the last edit, when the browser is idle, never mid-stroke. */
-  scheduleSave(delay = 2500) {
+  /** Autosave shortly after the last edit (saves are cheap now), when idle, never mid-stroke. */
+  scheduleSave(delay = 800) {
     clearTimeout(this._saveT);
     this._saveT = setTimeout(() => {
-      if (this.tools.stroke || this._saving) { this.scheduleSave(1000); return; }
+      if (this.tools.stroke || this._saving) { this.scheduleSave(500); return; }
       const go = () => this.saveNow(false);
-      if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 2000 }); else go();
+      if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 1000 }); else go();
     }, delay);
   }
   /**
    * Store what changed. A quick save writes only edited layers and the small header; a full
    * save (leaving the page, switching pictures) also stores recent undo and a new thumbnail.
    */
-  async saveNow(full = true) {
+  async saveNow(full = true, urgent = false) {
     clearTimeout(this._saveT);
     if (!this.doc.project || !this.saveTrack) return;
-    if (this._saving) { this._saveAgain = this._saveAgain || (full ? 'full' : 'quick'); return; }
+    if (this._saving && !urgent) { this._saveAgain = this._saveAgain || (full ? 'full' : 'quick'); return; }
     this._saving = true;
     try {
       const now = Date.now(), thumbDue = full || !this._thumbAt || now - this._thumbAt > 30000;
@@ -695,6 +696,14 @@ class App extends Emitter {
     $('play').onclick = () => this.toggleTransport('main');
     $('loop').innerHTML = icon('loop');
     $('loop').onclick = () => { this.mainLoop = !this.mainLoop; $('loop').classList.toggle('on', this.mainLoop); this.updateLoop('main'); };
+    $('menu-toggle').innerHTML = icon('menu');
+    $('menu-toggle').onclick = () => {
+      const open = !$('menubar').classList.contains('sheet-open');
+      $('menubar').classList.toggle('sheet-open', open); $('menu-toggle').setAttribute('aria-expanded', String(open));
+      if (open) $('menubar').querySelector('.menu > button')?.focus();
+    };
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#menubar, #menu-toggle')) { $('menubar').classList.remove('sheet-open'); $('menu-toggle').setAttribute('aria-expanded', 'false'); } });
+    $('menubar').addEventListener('click', (e) => { if (e.target.closest('.dropdown button')) { $('menubar').classList.remove('sheet-open'); $('menu-toggle').setAttribute('aria-expanded', 'false'); } });
     $('mic').innerHTML = icon('mic'); $('mic').onclick = () => openRecorder(this, $('mic'));
     $('rhythms').innerHTML = icon('drum'); $('rhythms').onclick = () => openRhythms(this);
     $('tiles').innerHTML = icon('tiles'); $('tiles').onclick = () => this.toggleTiles();
@@ -714,6 +723,8 @@ class App extends Emitter {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
       if (document.querySelector('.modal')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      // a focused button keeps its own Space / Enter (keyboard users press buttons that way)
+      if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button, a, [role="button"]')) return;
       if (!mod && e.key !== ' ' && liveKey(e)) { e.preventDefault(); return; }
       if (e.key === 'Enter' || e.key === 'Escape') {
         if (this.tools.key(e.key)) { e.preventDefault(); return; }

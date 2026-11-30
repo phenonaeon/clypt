@@ -46,4 +46,20 @@ export const idb = {
     } catch { res([]); }
   })),
   available: () => open().then(db => !!db),
+  /**
+   * Many writes/deletes in ONE transaction across stores: ops = [{ store, key, val } | { store, key, del: true }].
+   * Starting it synchronously (once the db is open) lets a save begun while the page closes finish.
+   */
+  batch: (ops) => open().then(db => new Promise((res) => {
+    if (!db || !ops.length) return res(!!db);
+    try {
+      const stores = [...new Set(ops.map(o => o.store))];
+      const t = db.transaction(stores, 'readwrite');
+      for (const o of ops) { const s = t.objectStore(o.store); if (o.del) s.delete(o.key); else s.put(o.val, o.key); }
+      if (t.commit) t.commit(); // flush now: a page that is closing may not wait for auto-commit
+      t.oncomplete = () => res(true);
+      t.onerror = () => res(false);
+      t.onabort = () => res(false);
+    } catch { res(false); }
+  })),
 };

@@ -126,6 +126,10 @@ export class Doc extends Emitter {
   cancel() { if (this.tx) { this.revert(); this.tx = null; } }
 
   push(entry) {
+    if (this.groups && this.groups.length) { this.groups[this.groups.length - 1].entries.push(entry); this.redo = []; return; }
+    this._pushRaw(entry);
+  }
+  _pushRaw(entry) {
     this.undo.push(entry); this.undoBytes += entryBytes(entry); this.redo = [];
     while (this.undo.length > 200 || (this.undoBytes > 300e6 && this.undo.length > 1)) this.undoBytes -= entryBytes(this.undo.shift());
     this.emit('history');
@@ -188,11 +192,22 @@ export class Doc extends Emitter {
     if (this.tx) this.commit();
     const e = from.pop(); if (!e) return null;
     to.push(e);
+    this._apply(e, isUndo);
+    this.emit('history');
+    return e;
+  }
+  _apply(e, isUndo) {
     const L = this.layers;
     switch (e.type) {
+      case 'group': {
+        const list = isUndo ? [...e.entries].reverse() : e.entries;
+        for (const x of list) this._apply(x, isUndo);
+        break;
+      }
       case 'grid': {
         const lay = this.layer(e.id); if (!lay) break;
         const d = isUndo ? e.before : e.after, a = e.f0 * B;
+        if (a + d.L.length > lay.L.length) break; // from a different canvas length: skip safely
         lay.L.set(d.L, a); lay.R.set(d.R, a);
         this.changed(e.id, e.f0, e.f1);
         break;
@@ -208,8 +223,14 @@ export class Doc extends Emitter {
         break;
       }
     }
-    this.emit('history');
-    return e;
+  }
+  /** Collect every undoable step until endGroup() into one undo step. Groups nest. */
+  beginGroup(label) { this.groups = this.groups || []; this.groups.push({ type: 'group', label, entries: [] }); }
+  endGroup() {
+    const g = this.groups && this.groups.pop();
+    if (!g || !g.entries.length) return;
+    if (g.entries.length === 1 && !this.groups.length) { const only = g.entries[0]; only.label = g.label; this._pushRaw(only); return; }
+    if (this.groups.length) this.groups[this.groups.length - 1].entries.push(g); else this._pushRaw(g);
   }
   fixActive() { if (!this.layer(this.project.activeId)) this.setActive(this.layers[this.layers.length - 1].id); }
 }
@@ -219,6 +240,7 @@ function equalArr(sub, full, off) {
   return true;
 }
 function entryBytes(e) {
+  if (e.type === 'group') return e.entries.reduce((s, x) => s + entryBytes(x), 0);
   if (e.type === 'grid') return (e.before.L.length + e.after.L.length) * 8;
   if (e.type === 'add' || e.type === 'remove') return e.layer.L.length * 8;
   if (e.type === 'resize') return e.snap.reduce((s, x) => s + x.L.length * 8, 0);

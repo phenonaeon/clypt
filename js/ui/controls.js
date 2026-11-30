@@ -85,7 +85,8 @@ export function popover(content, anchor, { onClose, modal = false } = {}) {
   let x = Math.min(Math.max(16, r.left), innerWidth - pw - 16), y = r.bottom + 8;
   if (y + ph > innerHeight - 16) y = Math.max(16, r.top - ph - 8);
   pop.style.left = `${x}px`; pop.style.top = `${y}px`;
-  const close = () => { pop.remove(); scrim && scrim.remove(); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); onClose && onClose(); };
+  const restore = takeFocus(pop);
+  const close = () => { pop.remove(); scrim && scrim.remove(); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); restore(); onClose && onClose(); };
   const outside = (e) => { if (!pop.contains(e.target) && !(anchor && anchor.contains(e.target))) close(); };
   const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   setTimeout(() => { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', esc, true); }, 0);
@@ -94,6 +95,29 @@ export function popover(content, anchor, { onClose, modal = false } = {}) {
   return pop;
 }
 const openPops = new Set();
+
+// ---- focus handling for dialogs --------------------------------------------------------
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function focusables(box) { return [...box.querySelectorAll(FOCUSABLE)].filter(e => e.offsetParent !== null || e === document.activeElement); }
+/** Move focus into a dialog (first field, else first button) and return a restore function. */
+function takeFocus(box, { trap = false } = {}) {
+  const prev = document.activeElement;
+  box.setAttribute('tabindex', '-1');
+  requestAnimationFrame(() => {
+    if (!box.isConnected || box.contains(document.activeElement)) return;
+    const f = focusables(box), first = f.find(e => e.matches('input:not([type=range]):not([type=checkbox]), textarea, select')) || f[0];
+    (first || box).focus({ preventScroll: true });
+  });
+  const onKey = (e) => {
+    if (!trap || e.key !== 'Tab') return;
+    const f = focusables(box); if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+  };
+  box.addEventListener('keydown', onKey);
+  return () => { box.removeEventListener('keydown', onKey); if (prev && prev.isConnected && prev.focus) prev.focus({ preventScroll: true }); };
+}
 export function closePopovers() { for (const p of openPops) if (p.isConnected) p.close(); openPops.clear(); }
 
 export function modal(content, { onClose } = {}) {
@@ -101,7 +125,8 @@ export function modal(content, { onClose } = {}) {
   const scrim = h('div', { class: 'scrim' });
   const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' }, content);
   document.body.append(scrim, box);
-  const close = () => { scrim.remove(); box.remove(); document.removeEventListener('keydown', esc, true); onClose && onClose(); };
+  const restore = takeFocus(box, { trap: true });
+  const close = () => { scrim.remove(); box.remove(); document.removeEventListener('keydown', esc, true); restore(); onClose && onClose(); };
   const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   scrim.onclick = close;
   document.addEventListener('keydown', esc, true);

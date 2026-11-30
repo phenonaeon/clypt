@@ -185,6 +185,16 @@ export class View {
       g.strokeStyle = 'rgba(31,40,38,0.75)'; g.lineWidth = 1.5; g.setLineDash([3, 3]);
       g.beginPath(); g.arc(this.hover.x, this.hover.y, Math.max(3, r), 0, 7); g.stroke(); g.setLineDash([]);
     }
+    // keyboard cursor: a bold crosshair, filled while the pen is down
+    if (this.kbOn && this.kb) {
+      const { x, y, down } = this.kb, sc = this.scale || 1, R = 10 * sc;
+      g.lineWidth = 3 * sc; g.strokeStyle = '#fff';
+      g.beginPath(); g.moveTo(x - R * 1.8, y); g.lineTo(x + R * 1.8, y); g.moveTo(x, y - R * 1.8); g.lineTo(x, y + R * 1.8); g.stroke();
+      g.lineWidth = 1.5 * sc; g.strokeStyle = PALETTE.ink; g.stroke();
+      g.beginPath(); g.arc(x, y, R, 0, 7);
+      if (down) { g.fillStyle = 'rgba(255,79,139,0.55)'; g.fill(); }
+      g.lineWidth = 2.5 * sc; g.strokeStyle = PALETTE.ink; g.stroke();
+    }
     // playheads
     this.drawPlayhead(g, this.transport);
     g.restore();
@@ -283,8 +293,59 @@ export class View {
     return { x: (ev.clientX - r.left) * s, y: (ev.clientY - r.top) * s };
   }
   inRuler(x, y) { const R = RULER * (this.scale || 1); return this.axes.horizontal ? y < R : x < R; }
+  /**
+   * Keyboard drawing: arrows move a cursor (Shift = bigger steps), Enter puts the pen down /
+   * lifts it (one press = a click for click tools), Shift+Enter finishes a glide, Esc lifts.
+   */
+  wireKeyboard() {
+    const ov = this.ov, app = this.app;
+    ov.tabIndex = 0;
+    ov.setAttribute('role', 'application');
+    ov.setAttribute('aria-roledescription', 'sound canvas');
+    ov.setAttribute('aria-label', `${this.kind === 'main' ? 'Picture' : 'Tile'} canvas. Arrow keys move the cursor, Shift for big steps. Enter starts and stops drawing. Space plays.`);
+    const fake = { shiftKey: false, altKey: false, pressure: 0.5, clientX: 0, clientY: 0, button: 0 };
+    ov.addEventListener('focus', () => { if (!this.kb) this.kb = { x: this.ov.width * 0.3, y: this.ov.height * 0.5, down: false }; this.kbOn = true; this.hover = { x: this.kb.x, y: this.kb.y }; this.announce(); });
+    ov.addEventListener('blur', () => { this.kbOn = false; if (this.kb && this.kb.down) { this.kb.down = false; app.tools.pointer('up', this, fake, this.kb.x, this.kb.y); } });
+    ov.addEventListener('keydown', (e) => {
+      if (!this.kb) { this.kb = { x: this.ov.width * 0.3, y: this.ov.height * 0.5, down: false }; this.kbOn = true; }
+      const s = (e.shiftKey ? 40 : 8) * (this.scale || 1), k = this.kb, W = this.ov.width, Hh = this.ov.height;
+      const t = app.tools.current;
+      const dragKind = t && (t.kind === 'shape' || t.kind === 'tool' || (t.kind === 'brush' && t.edits !== false));
+      let moved = false;
+      if (e.key === 'ArrowLeft') { k.x = Math.max(0, k.x - s); moved = true; }
+      else if (e.key === 'ArrowRight') { k.x = Math.min(W - 1, k.x + s); moved = true; }
+      else if (e.key === 'ArrowUp') { k.y = Math.max(0, k.y - s); moved = true; }
+      else if (e.key === 'ArrowDown') { k.y = Math.min(Hh - 1, k.y + s); moved = true; }
+      else if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); app.tools.key('Enter'); return; }
+      else if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        if (!dragKind) { app.tools.pointer('down', this, fake, k.x, k.y); app.tools.pointer('up', this, fake, k.x, k.y); return; }
+        k.down = !k.down;
+        app.tools.pointer(k.down ? 'down' : 'up', this, fake, k.x, k.y);
+        this.announce(k.down ? 'drawing' : 'stopped');
+        return;
+      } else if (e.key === 'Escape' && k.down) { e.preventDefault(); e.stopPropagation(); k.down = false; app.tools.pointer('up', this, fake, k.x, k.y); this.announce('stopped'); return; }
+      if (!moved) return;
+      e.preventDefault(); e.stopPropagation();
+      this.hover = { x: k.x, y: k.y };
+      app.ui.info(this, k.x, k.y);
+      app.tools.pointer(k.down ? 'move' : 'hover', this, fake, k.x, k.y);
+      this.announce();
+    });
+  }
+  /** Tell screen readers where the keyboard cursor is (throttled). */
+  announce(extra) {
+    const sr = document.getElementById('sr'); if (!sr || !this.kb) return;
+    clearTimeout(this._annT);
+    this._annT = setTimeout(() => {
+      const g = this.axes.toGrid(this.kb.x, this.kb.y);
+      sr.textContent = `${extra ? extra + ', ' : ''}${noteName(binFreq(g.bin))}, ${(g.frame / FPS).toFixed(1)} seconds`;
+    }, extra ? 0 : 250);
+  }
+
   wirePointer() {
     const ov = this.ov;
+    this.wireKeyboard();
     ov.addEventListener('pointerdown', (ev) => {
       if (ev.button !== 0) return;
       const { x, y } = this.local(ev);

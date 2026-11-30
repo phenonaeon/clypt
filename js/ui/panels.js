@@ -6,6 +6,7 @@ import { panCss } from '../render.js';
 import { SCALES } from '../dsp/tuning.js';
 import { binFreq, noteName, FPS, DB_RANGE, midiToFreq, cellPan } from '../config.js';
 const PANS = [-1, -0.66, -0.33, 0, 0.33, 0.66, 1];
+const PAN_NAMES = ['far left', 'on the left', 'a little left', 'in the middle', 'a little right', 'on the right', 'far right'];
 const TOOL_NOTES = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88, 91];
 
 export function buildToolbar(app) {
@@ -30,7 +31,8 @@ export function buildToolbar(app) {
     const sw = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Where the sound plays: left to right' });
     sw.append(h('div', { class: 'swatch-label' }, lab ? 'Pan' : 'Where'));
     PANS.forEach((p, i) => {
-      const b = h('button', { class: 'swatch' + (Math.abs(app.pan() - p) < 0.01 ? ' on' : ''), style: `background:${panCss(p)}`, title: p < 0 ? 'More on the left' : p > 0 ? 'More on the right' : 'In the middle', 'aria-label': `Pan ${p}` });
+      const where = PAN_NAMES[i], on = Math.abs(app.pan() - p) < 0.01;
+      const b = h('button', { class: 'swatch' + (on ? ' on' : ''), style: `background:${panCss(p)}`, 'aria-pressed': String(on), 'aria-label': `Colour: plays ${where}`, 'data-tip': `Plays ${where}\nThe colour you paint with says where the sound comes from: pink on the left, yellow in the middle, blue and violet on the right.${app.isLab() ? `\nⓘ Pan ${p.toFixed(2)} (balance law: the far side drops by ${Math.round(-20 * Math.log10(Math.max(1e-3, 1 - Math.abs(p))))} dB)` : ''}` });
       b.onclick = () => { app.setPan(p); app.audio.blip([{ f: midiToFreq(67 + i * 2), a: 1 }]); };
       sw.append(b);
     });
@@ -93,7 +95,11 @@ export function buildOptions(app) {
       bpm.onchange = () => app.setBpm(+bpm.value);
       beat.append(bpm, h('span', { class: 'tonic-fine' }, 'BPM'));
     }
-    bar.append(snap, beat, tonicControl(app, lab));
+    // on phones these live in a pull-up sheet behind one button
+    const keyBox = h('div', { class: 'opt-extra', id: 'opt-extra' }, snap, beat, tonicControl(app, lab));
+    const more = h('button', { class: 'btn opt-more', 'aria-expanded': String(bar.classList.contains('expanded')), 'aria-controls': 'opt-extra', 'data-tip': 'Key, scale and beat\nOpens the key slider, the note magnet and the beat magnet.' }, 'Key & snap');
+    more.onclick = () => { const on = !bar.classList.contains('expanded'); bar.classList.toggle('expanded', on); more.setAttribute('aria-expanded', String(on)); };
+    bar.append(more, keyBox);
   };
   app.on('tool', render); app.on('mode', render); app.on('tuning', render); app.on('load', render);
   app.doc.on('load', render); app.on('grid', render);

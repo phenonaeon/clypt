@@ -25,6 +25,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
 [hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.stage .ov:focus-visible { outline: 4px solid var(--cobalt); outline-offset: -4px; }
 .mode-play .lab-only { display: none !important; }
 
 #app {
@@ -83,6 +85,9 @@ button { cursor: pointer; }
 .opt-hint { font-size: 13px; opacity: 0.85; line-height: 1.3; max-width: 52ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .opt-main { display: flex; align-items: center; gap: 12px; flex: 2 1 320px; min-width: 0; }
 .opt-snap { display: flex; align-items: center; gap: 8px; }
+.opt-extra { display: contents; }
+.opt-more, .menu-toggle { display: none; }
+button { -webkit-touch-callout: none; }
 
 /* ---- controls ----------------------------------------------------------------------- */
 .ctl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -292,9 +297,57 @@ textarea.code { font-family: var(--f-mono); font-size: 12px; border: 2px solid v
   .panel { position: fixed; right: 0; top: 0; bottom: 0; width: min(320px, 88vw); z-index: 60; transform: translateX(105%); transition: transform .2s; box-shadow: -4px 0 0 var(--ink); padding-top: max(12px, env(safe-area-inset-top, 0px)); }
   .panel.open { transform: none; }
   .panel-toggle { display: grid; }
-  .menubar > .menu > button { padding: 6px 6px; }
-  .topbar { flex-wrap: wrap; gap: 8px; }
+  /* top bar: one row; menus behind ☰ as a drop-down sheet */
+  .topbar { flex-wrap: nowrap; gap: 6px; padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px max(10px, env(safe-area-inset-left, 0px)); }
+  .brand { font-size: 20px; }
+  .menu-toggle { display: grid; }
+  .menubar { display: none; position: fixed; left: 8px; right: 8px; top: calc(env(safe-area-inset-top, 0px) + 56px); z-index: 65; background: var(--bark-2); border: 2.5px solid var(--ink); border-radius: var(--barky); box-shadow: var(--cel); padding: 8px; flex-direction: column; max-height: calc(100vh - 80px); overflow-y: auto; }
+  .menubar.sheet-open { display: flex; }
+  .menubar > .menu > button { width: 100%; text-align: left; padding: 10px 12px; font-size: 16px; }
+  .menubar .dropdown { position: static; box-shadow: none; border-width: 2px; margin: 0 0 6px 10px; max-height: none; }
+  .transport, .top-right { gap: 6px; }
+  .transport { margin-left: auto; }
+  .iconbtn { width: 36px; height: 36px; }
+  .iconbtn svg { width: 22px; height: 22px; }
+  .playbig { width: 50px; height: 38px; }
+  #loop, #tiles, #studio, #link { display: none; }
+  .modeswitch button { padding: 6px 9px; font-size: 13px; }
+  /* options: tool + its main slider; key/scale/beat in a pull-up sheet */
+  .optionsbar { flex-wrap: nowrap; gap: 8px; min-height: 0; padding-block: 6px; }
+  .opt-tool { flex: 0 1 auto; gap: 6px; }
+  .opt-tool .ic { width: 28px; height: 28px; }
+  .opt-name { font-size: 15px; }
   .opt-hint { display: none; }
-  .brand { font-size: 22px; }
+  .opt-main { flex: 1 1 auto; gap: 6px; }
+  .big-range { grid-template-columns: auto minmax(60px, 1fr) auto; gap: 6px; }
+  .big-range .end { font-size: 12px; }
+  .opt-more { display: inline-block; padding: 6px 10px; font-size: 13px; white-space: nowrap; box-shadow: none; }
+  .opt-extra { display: none; }
+  .optionsbar.expanded .opt-extra { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; position: fixed; left: 0; right: 0; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 55; background: var(--bark-2); border-top: 2.5px solid var(--ink); border-bottom: 2.5px solid var(--ink); padding: 12px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px)); box-shadow: 0 -4px 0 rgba(31,40,38,.2); }
+  /* live: a compact strip of pads */
+  .live { height: 250px; gap: 6px; padding-top: 8px; }
+  #app.live-on .views { padding-bottom: 262px; }
+  .live-title b, .live-info, .live .toggle { display: none; }
+  .live-top { gap: 6px; flex-wrap: nowrap; overflow-x: auto; }
+  .live .seg { flex-wrap: nowrap; }
+  .pads { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 116px; overflow-x: auto; overflow-y: hidden; }
+  .pad { height: 70px; }
+  /* studio on a phone: bars dock to the edges instead of floating */
+  #app.studio-narrow .float { position: fixed; border-radius: 0; box-shadow: none; max-width: none; }
+  #app.studio-narrow .float-topbar { left: 0 !important; right: 0; top: 0 !important; }
+  #app.studio-narrow .float-toolbar { left: 0 !important; right: 0; top: auto !important; bottom: 0; }
+  #app.studio-narrow .float-toolbar > .toolbar { flex-direction: row; max-height: none; overflow-x: auto; overflow-y: hidden; }
+  #app.studio-narrow .float-toolbar .toolgroup { grid-auto-flow: column; grid-template-columns: none; }
+  #app.studio-narrow .float-options { left: 0 !important; top: 60px !important; width: auto; max-width: 70vw; }
+  #app.studio-narrow .float-panel { left: auto !important; right: 0; top: 60px !important; width: min(300px, 88vw); }
+  #app.studio-narrow .grip { cursor: default; }
+  #app.studio-narrow .float-topbar > .grip, #app.studio-narrow .float-toolbar > .grip { display: none; }
+  #app.studio-narrow .float.collapsed { width: auto; }
+  #app.studio-narrow .float-topbar > .topbar { flex-wrap: nowrap; }
+  #app.studio-narrow .float-options, #app.studio-narrow .float-panel { top: calc(env(safe-area-inset-top, 0px) + 54px) !important; }
+}
+@media (max-width: 420px) {
+  .brand { display: none; }
+  .opt-name { display: none; } /* the tool icon says which tool it is */
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

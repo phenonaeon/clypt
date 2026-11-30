@@ -28,13 +28,16 @@ export function openRecorder(app, anchor) {
     if (playAlong) app.stopAll();
     btn.textContent = 'Record'; stopping = false;
     meter.firstChild.style.width = '0%';
-    const lay = await app.addRecording(res);
-    if (lay) {
-      const sel = app.selection; app.setSelection(null);
-      if (tight) await app.applyTrick('fix-timing', { amount: 1 });
-      if (tune) await app.applyTrick('fix-pitch', { amount: 0.85 });
-      if (sel) app.setSelection(sel);
-    }
+    app.doc.beginGroup('Record a take'); // take + fixes undo together
+    try {
+      const lay = await app.addRecording(res);
+      if (lay) {
+        const sel = app.selection; app.setSelection(null);
+        if (tight) await app.applyTrick('fix-timing', { amount: 1 });
+        if (tune) await app.applyTrick('fix-pitch', { amount: 0.85 });
+        if (sel) app.setSelection(sel);
+      }
+    } finally { app.doc.endGroup(); }
     pop.close();
   };
   btn.onclick = async () => {
