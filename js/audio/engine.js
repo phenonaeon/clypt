@@ -124,6 +124,64 @@ export class AudioEngine {
   }
   on(f) { this.listeners.add(f); }
 
+  // ---- microphone ----------------------------------------------------------------------
+  /**
+   * Start recording from the microphone. onLevel(peak, seconds) is called ~20x a second.
+   * Returns { stop(): Promise<{ L, R, stereo, mainPos, latency }> }.
+   */
+  async record({ onLevel } = {}) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser has no microphone access here.');
+    await this.resume(); await this.ready;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } } });
+    const track = stream.getAudioTracks()[0];
+    const settings = track.getSettings ? track.getSettings() : {};
+    const src = this.ctx.createMediaStreamSource(stream);
+    const rec = new AudioWorkletNode(this.ctx, 'clypt-recorder', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2, channelCountMode: 'explicit' });
+    const sink = this.ctx.createGain(); sink.gain.value = 0;
+    src.connect(rec).connect(sink).connect(this.ctx.destination);
+    const chunksL = [], chunksR = []; let n = 0, mainPos = null, stereo = false, done;
+    const finished = new Promise(r => { done = r; });
+    rec.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'start') mainPos = m.mainPos;
+      else if (m.type === 'chunk') {
+        chunksL.push(m.L); chunksR.push(m.R); n += m.L.length;
+        if (!stereo) for (let i = 0; i < m.L.length; i += 64) if (Math.abs(m.L[i] - m.R[i]) > 1e-4) { stereo = true; break; }
+        onLevel && onLevel(m.peak, n / SR);
+      } else if (m.type === 'done') done();
+    };
+    // what you hear is late by the output latency; what you play arrives late by the input latency
+    const latency = (this.ctx.outputLatency || this.ctx.baseLatency || 0) + (settings.latency || 0.01);
+    return {
+      seconds: () => n / SR,
+      count: () => n,
+      mainPos: () => mainPos,
+      latency,
+      stereo: () => stereo,
+      /** Copy recorded samples [a, b) while still recording. */
+      peek(a, b) {
+        a = Math.max(0, a | 0); b = Math.min(n, b | 0);
+        const L = new Float32Array(Math.max(0, b - a)), R = new Float32Array(L.length);
+        let o = 0;
+        for (let i = 0; i < chunksL.length && o < b; i++) {
+          const c = chunksL[i], s = Math.max(a, o), e = Math.min(b, o + c.length);
+          if (e > s) { L.set(c.subarray(s - o, e - o), s - a); R.set(chunksR[i].subarray(s - o, e - o), s - a); }
+          o += c.length;
+        }
+        return { L, R: stereo ? R : L };
+      },
+      stop: async () => {
+        rec.port.postMessage('stop');
+        await Promise.race([finished, new Promise(r => setTimeout(r, 400))]);
+        src.disconnect(); rec.disconnect(); sink.disconnect();
+        stream.getTracks().forEach(t => t.stop());
+        const L = new Float32Array(n), R = new Float32Array(n);
+        let o = 0; chunksL.forEach((c, i) => { L.set(c, o); R.set(chunksR[i], o); o += c.length; });
+        return { L, R: stereo ? R : L, stereo, mainPos, latency };
+      },
+    };
+  }
+
   // ---- brush preview voice -------------------------------------------------------------
   async previewStart(partials) {
     await this.resume(); await this.ready;

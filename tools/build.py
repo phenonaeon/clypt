@@ -30,11 +30,21 @@ def main(out: pathlib.Path, web: bool = False) -> None:
                 + '</body>\n</html>\n')
     (out / "index.html").write_text(page, encoding="utf-8")
     files = []
+    ver = time.strftime("%Y%m%d%H%M")
+    # web builds version every relative module specifier, so a redeploy never mixes old and new modules
+    spec = re.compile(r"""((?:from\s+|import\s*\(\s*|new URL\(\s*)['"])(\.{1,2}/[^'"?]+\.js)(['"])""")
+    listed = re.compile(r"""(['"])(\./builtin/[^'"?]+\.js)(['"])""")
     for f in sorted((ROOT / "js").rglob("*.js")):
         rel = f.relative_to(ROOT)
         dst = out / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(f, dst)
+        if web:
+            src = f.read_text(encoding="utf-8")
+            src = spec.sub(lambda m: f"{m.group(1)}{m.group(2)}?v={ver}{m.group(3)}", src)
+            src = listed.sub(lambda m: f"{m.group(1)}{m.group(2)}?v={ver}{m.group(3)}", src)
+            dst.write_text(src, encoding="utf-8")
+        else:
+            shutil.copy2(f, dst)
         files.append(rel.as_posix())
     print(f"built {out} ({len(files)} js files)")
     for f in files:

@@ -1,5 +1,5 @@
 // CLYPT app: wires the document, tricks, audio, views, UI and storage together.
-import { B, H, SR, FPS, secondsToFrames, panDv } from './config.js';
+import { B, H, SR, FPS, BINS_PER_OCT, secondsToFrames, panDv, midiToFreq } from './config.js';
 import { Doc, Emitter } from './model.js';
 import { registry } from './tricks/registry.js';
 import { BUILTIN } from './tricks/index.js';
@@ -17,6 +17,11 @@ import { icon } from './ui/icons.js';
 import { buildToolbar, buildOptions, buildPanel } from './ui/panels.js';
 import { buildMenus, openAxes, requestText, openHelp } from './ui/dialogs.js';
 import { drawDemo } from './demo.js';
+import { openRecorder } from './ui/record.js';
+import { openRhythms } from './ui/rhythms.js';
+import { installTips } from './ui/tips.js';
+import { enterStudio, leaveStudio, isStudio } from './ui/studio.js';
+import { enterLive, leaveLive, isLive, liveKey } from './ui/live.js';
 
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* blocked */ } } };
 
@@ -59,7 +64,7 @@ class App extends Emitter {
     if (!restored) { this.doc.newProject({ seconds: 12 }); drawDemo(this.doc); this.doc.emit('load', this.doc.project); this.firstRun = true; }
     this.setMode(LS.get('clypt.mode', 'play'), true);
     buildMenus(this); buildToolbar(this); buildOptions(this); buildPanel(this);
-    this.wireTop(); this.wireKeys(); this.wireDrop();
+    this.wireTop(); this.wireKeys(); this.wireDrop(); installTips();
     this.tools.select(LS.get('clypt.tool', 'brush'));
     if (!this.tools.current) this.tools.select('brush');
     this.on('tool', (t) => LS.set('clypt.tool', t.id));
@@ -195,8 +200,11 @@ class App extends Emitter {
   updateLoop(id) {
     const hid = this.headFor(id), s = this.selection;
     const on = id === 'main' || this.linked() ? (id === 'main' ? this.mainLoop : this.loopOn(id) || this.mainLoop) : this.loopOn(hid);
-    const range = s ? [s.f0 * H, (s.f1 + 1) * H] : [0, this.doc.F * H];
+    const range = hid === 'main' && this.liveLoop ? [this.liveLoop[0] * H, this.liveLoop[1] * H] : s ? [s.f0 * H, (s.f1 + 1) * H] : [0, this.doc.F * H];
     this.audio.head(hid, { loop: on ? range : null });
+    // jump into the loop if the playhead is outside it
+    const p = this.audio.pos[hid];
+    if (on && p && (p.pos < range[0] || p.pos >= range[1])) this.audio.head(hid, { pos: range[0] });
   }
 
   // ---- per-frame ---------------------------------------------------------------------
@@ -237,6 +245,48 @@ class App extends Emitter {
     }
     return this._tun;
   }
+  openRecorder() { openRecorder(this, document.getElementById('mic')); }
+  openRhythms() { openRhythms(this); }
+  /** Move every layer by a number of semitones (one undo step per layer). */
+  transposeAll(semis) {
+    const d = Math.round(semis * BINS_PER_OCT / 12);
+    if (!d) return;
+    for (const l of this.doc.layers) {
+      this.doc.begin(l.id, 'Change key');
+      const F = this.doc.F;
+      for (let f = 0; f < F; f++) {
+        for (const A of [l.L, l.R]) {
+          const row = A.subarray(f * B, f * B + B), c = row.slice();
+          row.fill(0);
+          for (let b = 0; b < B; b++) { const nb = b + d; if (nb >= 0 && nb < B) row[nb] = c[b]; }
+        }
+      }
+      this.doc.touch(0, F - 1); this.doc.changed(l.id, 0, F - 1);
+      this.doc.commit();
+    }
+  }
+  /** The beat grid (from the last rhythm placed, or 120 BPM 4/4 in sixteenths). */
+  gridInfo() {
+    const g = this.doc.project.settings.grid || { bpm: 120, beat: 4, steps: 16, groups: [4, 4, 4, 4], f0: 0, name: '4/4' };
+    return { ...g, stepFrames: 60 / g.bpm / g.beat * FPS, barFrames: 60 / g.bpm / g.beat * FPS * g.steps };
+  }
+  snapFrame(f) { const g = this.gridInfo(); return g.f0 + Math.round((f - g.f0) / g.stepFrames) * g.stepFrames; }
+  setBpm(bpm) {
+    const s = this.doc.project.settings;
+    s.grid = { ...(s.grid || { beat: 4, steps: 16, groups: [4, 4, 4, 4], f0: 0, name: '4/4' }), bpm: Math.max(30, Math.min(480, bpm)) };
+    this.emit('grid'); this.scheduleSave();
+  }
+  /** Everything a trick needs to know about the key: scale bins, snap, tonic. */
+  tuningInfo() {
+    const t = this.doc.project.settings.tuning;
+    return { bins: this.tuningBins(), snap: t.snap, root: t.root, tonicHz: midiToFreq(t.root), scale: t.scale };
+  }
+  setTonic(root) {
+    const t = this.doc.project.settings.tuning;
+    if (Math.abs(t.root - root) < 1e-9) return;
+    t.root = root; this._tunKey = null;
+    this.emit('tonic', root); this.scheduleSave();
+  }
   async loadScl(file) {
     file ||= await pickFile('.scl');
     if (!file) return;
@@ -259,7 +309,7 @@ class App extends Emitter {
   selectAll() { this.setSelection({ f0: 0, f1: this.doc.F - 1, b0: 0, b1: B - 1, mask: null }); }
   activeCtx(sel = this.selection) {
     const doc = this.doc, lay = doc.active;
-    const c = createCtx({ L: lay.L, R: lay.R, F: doc.F, sel, layers: (id) => doc.layer(id), tuning: { bins: this.tuningBins(), snap: doc.project.settings.tuning.snap }, onTouch: (a, b) => { doc.touch(a, b); doc.changed(lay.id, a, b); } });
+    const c = createCtx({ L: lay.L, R: lay.R, F: doc.F, sel, layers: (id) => doc.layer(id), tuning: this.tuningInfo(), grid: this.gridInfo(), onTouch: (a, b) => { doc.touch(a, b); doc.changed(lay.id, a, b); } });
     c.app = this.api;
     return c;
   }
@@ -322,7 +372,7 @@ class App extends Emitter {
       for (const q of t.params) if (q.type === 'layer' && p[q.id]) { const l = doc.layer(p[q.id]); if (l) layers[l.id] = { L: l.L.slice(), R: l.R.slice() }; }
       const res = await new Promise((resolve) => {
         w.onmessage = (e) => resolve(e.data);
-        w.postMessage({ url: t.url, id: t.id, L: lay.L.slice(), R: lay.R.slice(), F: doc.F, sel, params: { ...p }, tuning: { bins: this.tuningBins(), snap: doc.project.settings.tuning.snap }, layers });
+        w.postMessage({ url: t.url, id: t.id, L: lay.L.slice(), R: lay.R.slice(), F: doc.F, sel, params: { ...p }, tuning: this.tuningInfo(), grid: this.gridInfo(), layers });
       });
       if (token && token !== this._ftok) return;
       if (!res.ok) { toast(`The trick "${t.name}" failed: ${res.error}`); return; }
@@ -330,14 +380,14 @@ class App extends Emitter {
       if (f1 >= f0) { const a = f0 * B, z = (f1 + 1) * B; lay.L.set(res.L.subarray(a, z), a); lay.R.set(res.R.subarray(a, z), a); doc.touch(f0, f1); doc.changed(lay.id, f0, f1); }
       return;
     }
-    const c = createCtx({ L: lay.L, R: lay.R, F: doc.F, sel, params: p, layers: (id) => doc.layer(id), tuning: { bins: this.tuningBins(), snap: doc.project.settings.tuning.snap }, onTouch: (a, b) => doc.touch(a, b) });
+    const c = createCtx({ L: lay.L, R: lay.R, F: doc.F, sel, params: p, layers: (id) => doc.layer(id), tuning: this.tuningInfo(), grid: this.gridInfo(), onTouch: (a, b) => doc.touch(a, b) });
     c.app = this.api;
     try { await t.apply(c, p); } catch (e) { toast(`The trick "${t.name}" failed: ${e.message}`); console.error(e); }
     if (c.touched.f1 >= c.touched.f0) doc.changed(lay.id, c.touched.f0, c.touched.f1);
   }
   runAnalyser(t, p) {
     const lay = this.doc.active;
-    const c = createCtx({ L: lay.L, R: lay.R, F: this.doc.F, sel: this.selection, params: p, tuning: { bins: this.tuningBins() } });
+    const c = createCtx({ L: lay.L, R: lay.R, F: this.doc.F, sel: this.selection, params: p, tuning: this.tuningInfo(), grid: this.gridInfo() });
     try { t.apply(c, p); } catch (e) { toast(`"${t.name}" failed: ${e.message}`); }
     this.overlays = c.overlays.map(data => ({ layerId: lay.id, data }));
   }
@@ -482,16 +532,41 @@ class App extends Emitter {
         const off = new OfflineAudioContext(Math.min(2, buf.numberOfChannels), Math.ceil(buf.duration * SR), SR);
         const s = off.createBufferSource(); s.buffer = buf; s.connect(off.destination); s.start(); buf = await off.startRendering();
       }
-      const need = Math.min(60, Math.ceil(buf.duration + 0.25));
-      if (need * FPS > this.doc.F) this.setLength(need);
-      const F = this.doc.F, len = F * H;
-      const pcmL = new Float32Array(len); pcmL.set(buf.getChannelData(0).subarray(0, len));
-      let pcmR = pcmL;
-      if (buf.numberOfChannels > 1) { pcmR = new Float32Array(len); pcmR.set(buf.getChannelData(1).subarray(0, len)); }
-      const res = await this.audio.analyse(pcmL, pcmR, F);
-      this.doc.addLayer({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Sound', L: res.L, R: res.R, source: { pcmL, pcmR, baseL: res.L.slice(), baseR: res.R.slice() } });
+      const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+      await this.importPcmLayer(L, R, file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Sound', 0, true);
       toast('Here it is. Parts you leave alone play the original recording exactly; parts you paint on are rebuilt from the picture.', 6000);
     } catch (e) { toast('That sound could not be read. Try a WAV or MP3 file.'); console.error(e); }
+  }
+  /** Turn PCM (at SR) into a new layer starting at sample `offset`. Grows the canvas if allowed. */
+  async importPcmLayer(L, R, name, offset = 0, grow = true) {
+    offset = Math.max(0, Math.round(offset));
+    if (grow) { const need = Math.min(60, Math.ceil((offset + L.length) / SR + 0.25)); if (need * FPS > this.doc.F) this.setLength(need); }
+    const F = this.doc.F, len = F * H, n = Math.max(0, Math.min(L.length, len - offset));
+    const pcmL = new Float32Array(len); pcmL.set(L.subarray(0, n), offset);
+    let pcmR = pcmL;
+    if (R && R !== L) { pcmR = new Float32Array(len); pcmR.set(R.subarray(0, n), offset); }
+    const res = await this.audio.analyse(pcmL, pcmR, F);
+    return this.doc.addLayer({ name, L: res.L, R: res.R, source: { pcmL, pcmR, baseL: res.L.slice(), baseR: res.R.slice() } });
+  }
+  /** Finish a microphone take: line it up with what was playing, or put it at the selection/start. */
+  async addRecording(take) {
+    const { L, R, mainPos, latency } = take;
+    if (!L.length) { toast('Nothing was recorded.'); return; }
+    let offset = this.selection ? this.selection.f0 * H : 0, lat = 0;
+    if (mainPos !== null && mainPos !== undefined) { lat = Math.round(latency * SR); offset = mainPos - lat; }
+    let src = L, srcR = R;
+    if (offset < 0) { src = L.subarray(-offset); srcR = R === L ? src : R.subarray(-offset); offset = 0; }
+    this._takes = (this._takes || 0) + 1;
+    const lay = await this.importPcmLayer(src, srcR, `Take ${this._takes}`, offset, mainPos === null);
+    let peak = 0; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]));
+    toast(`${lay.name} is in (${(L.length / SR).toFixed(1)} s${mainPos !== null ? `, lined up with the music, ${Math.round(lat / SR * 1000)} ms latency removed` : ''}).${peak < 0.02 ? ' It was very quiet. Move closer to the microphone.' : ''}`, 6000);
+    return lay;
+  }
+  /** Run a trick on the active layer as one undoable step (used by the recorder and Live mode). */
+  async applyTrick(id, params = {}) {
+    const t = registry.get(id); if (!t) return;
+    const p = { ...this.tools.params(t), ...params };
+    this.filterBegin(t); await this.filterApply(t, p);
   }
   async importPicture(file) {
     const img = await pickImage(file);
@@ -548,7 +623,13 @@ class App extends Emitter {
     $('play').onclick = () => this.toggleTransport('main');
     $('loop').innerHTML = icon('loop');
     $('loop').onclick = () => { this.mainLoop = !this.mainLoop; $('loop').classList.toggle('on', this.mainLoop); this.updateLoop('main'); };
+    $('mic').innerHTML = icon('mic'); $('mic').onclick = () => openRecorder(this, $('mic'));
+    $('rhythms').innerHTML = icon('drum'); $('rhythms').onclick = () => openRhythms(this);
     $('tiles').innerHTML = icon('tiles'); $('tiles').onclick = () => this.toggleTiles();
+    $('studio').innerHTML = icon('full'); $('studio').onclick = () => (isStudio() ? leaveStudio(this) : enterStudio(this));
+    $('live').innerHTML = icon('live'); $('live').onclick = () => (isLive() ? leaveLive(this) : enterLive(this));
+    this.on('live', (on) => $('live').classList.toggle('on', on));
+    this.on('studio', (on) => $('studio').classList.toggle('on', on));
     $('link').onclick = () => this.setLinked(!this.linked());
     $('mode-play').onclick = () => this.setMode('play');
     $('mode-lab').onclick = () => this.setMode('lab');
@@ -561,7 +642,14 @@ class App extends Emitter {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
       if (document.querySelector('.modal')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-      if (e.key === 'Enter' || e.key === 'Escape') { if (this.tools.key(e.key)) { e.preventDefault(); return; } if (e.key === 'Escape') this.setSelection(null); return; }
+      if (!mod && e.key !== ' ' && liveKey(e)) { e.preventDefault(); return; }
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        if (this.tools.key(e.key)) { e.preventDefault(); return; }
+        if (e.key === 'Escape') { if (this.selection) this.setSelection(null); else if (isStudio()) leaveStudio(this); }
+        return;
+      }
+      if (!mod && e.shiftKey && k === 'l') { isLive() ? leaveLive(this) : enterLive(this); return; }
+      if (!mod && !e.shiftKey && k === 'f') { isStudio() ? leaveStudio(this) : enterStudio(this); return; }
       if (e.code === 'Space') { e.preventDefault(); this.toggleTransport('main'); return; }
       if (mod) {
         if (k === 'z' && e.shiftKey || k === 'y') { e.preventDefault(); this.redo(); }

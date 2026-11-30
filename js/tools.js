@@ -39,7 +39,7 @@ export class Tools {
     const layer = view ? view.editLayer() : doc.active;
     const ctx = createCtx({
       L: layer.L, R: layer.R, F: doc.F, sel: app.selection, params: this.params(this.current),
-      layers: (id) => doc.layer(id), tuning: { bins: app.tuningBins(), snap: doc.project.settings.tuning.snap },
+      layers: (id) => doc.layer(id), tuning: app.tuningInfo(), grid: app.gridInfo(),
       onTouch: (a, b) => { doc.touch(a, b); doc.changed(layer.id, a, b); },
     });
     ctx.app = app.api;
@@ -47,10 +47,18 @@ export class Tools {
     return ctx;
   }
 
-  event(view, ev, x, y, t) {
+  event(view, ev, x, y, t, phase = 'move') {
     const app = this.app, g = view.axes.toGrid(x, y);
     const e = { x, y, frame: g.frame, bin: g.bin, rawBin: g.bin, view, shift: ev.shiftKey, alt: ev.altKey, pressure: ev.pressure || 0.5, pan: app.pan() };
     if (t && t.snap && app.doc.project.settings.tuning.snap) { const bins = app.tuningBins(); if (bins.length) e.bin = snapBin(bins, g.bin); }
+    e.rawFrame = g.frame;
+    if (t && t.snapTime !== false && app.doc.project.settings.snapBeat) {
+      // continuous strokes keep their shape and start on the beat; everything else lands on the grid
+      const continuous = t.kind === 'brush' && t.edits !== false;
+      if (!continuous) e.frame = app.snapFrame(g.frame);
+      else if (phase === 'down') { this.dt = app.snapFrame(g.frame) - g.frame; e.frame += this.dt; }
+      else e.frame += this.dt || 0;
+    }
     e.radius = (px) => app.radiusIn(view, e, px);
     return e;
   }
@@ -67,7 +75,7 @@ export class Tools {
       app.audio.resume();
       this.stroke = { view, ctx: this.ctxFor(view), paints: (t.kind === 'brush' || t.kind === 'shape') && t.edits !== false };
       if (this.stroke.paints) doc.begin(layer.id, t.name);
-      const e = this.event(view, ev, x, y, t);
+      const e = this.event(view, ev, x, y, t, 'down');
       if (t.previewPartials && !doc.isModifier(layer)) app.audio.previewStart(t.previewPartials(e, p));
       t.onDown && t.onDown(e, this.stroke.ctx, p);
     } else if (type === 'move') {

@@ -1,10 +1,10 @@
 // Toolbar, options bar, layers panel and the Lab detail cards.
 import { h, control, toast, popover } from './controls.js';
 import { icon } from './icons.js';
+import { trickTip } from './tips.js';
 import { panCss } from '../render.js';
 import { SCALES } from '../dsp/tuning.js';
 import { binFreq, noteName, FPS, DB_RANGE, midiToFreq, cellPan } from '../config.js';
-
 const PANS = [-1, -0.66, -0.33, 0, 0.33, 0.66, 1];
 const TOOL_NOTES = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88, 91];
 
@@ -20,7 +20,7 @@ export function buildToolbar(app) {
       for (const t of app.registry.list(kinds)) {
         if (t.lab && !lab) continue;
         const note = TOOL_NOTES[n++ % TOOL_NOTES.length];
-        const b = h('button', { class: 'tool' + (app.tools.current === t ? ' on' : ''), title: `${t.name}${t.key ? ` (${t.key.toUpperCase()})` : ''}`, 'aria-label': t.name, html: t.icon || icon('dots') });
+        const b = h('button', { class: 'tool' + (app.tools.current === t ? ' on' : ''), 'data-tip': trickTip(t), 'aria-label': t.name, html: t.icon || icon('dots') });
         if (t.key) b.append(h('span', { class: 'k' }, t.key.toUpperCase()));
         b.onclick = () => { app.tools.select(t.id); app.audio.blip([{ f: midiToFreq(note), a: 1 }, { f: midiToFreq(note + 12), a: 0.3 }]); };
         g.append(b);
@@ -71,26 +71,69 @@ export function buildOptions(app) {
     // scale snap
     const tun = app.doc.project.settings.tuning;
     const snap = h('div', { class: 'opt-snap' });
-    const mag = h('button', { class: 'iconbtn' + (tun.snap ? ' on' : ''), title: 'Snap to notes of a scale', 'aria-label': 'Snap to scale', html: icon('magnet') });
+    const mag = h('button', { class: 'iconbtn' + (tun.snap ? ' on' : ''), 'data-tip': 'Snap to notes\nWhen it is on, brushes land exactly on the notes of the scale next to it, so everything is in tune.', 'aria-label': 'Snap to scale', html: icon('magnet') });
     mag.onclick = () => { tun.snap = !tun.snap; app.emit('tuning'); render(); };
-    const sel = h('select', { 'aria-label': 'Scale', title: 'Which notes to snap to' });
+    const sel = h('select', { 'aria-label': 'Scale', 'data-tip': 'Scale\nWhich notes the magnet, Snap to scale and Fix the pitch use.' });
     for (const [k, s] of Object.entries(SCALES)) sel.append(h('option', { value: k, ...(tun.scale === k ? { selected: true } : {}) }, s.name));
     if (tun.custom) sel.append(h('option', { value: 'custom', ...(tun.scale === 'custom' ? { selected: true } : {}) }, tun.custom.name));
     sel.onchange = () => { tun.scale = sel.value; app.emit('tuning'); };
     snap.append(mag, sel);
     if (lab) {
-      const root = h('select', { 'aria-label': 'Root note', title: 'Root note' });
-      ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'].forEach((n, i) => root.append(h('option', { value: 60 + i, ...((tun.root % 12) === i ? { selected: true } : {}) }, n)));
-      root.onchange = () => { tun.root = +root.value; app.emit('tuning'); };
       const scl = h('button', { class: 'btn', title: 'Load a Scala .scl tuning file' }, '.scl');
       scl.onclick = () => app.loadScl();
-      snap.append(root, scl);
+      snap.append(scl);
     }
-    bar.append(snap);
+    const st = app.doc.project.settings;
+    const beat = h('div', { class: 'opt-snap' });
+    const bm = h('button', { class: 'iconbtn' + (st.snapBeat ? ' on' : ''), 'aria-label': 'Snap to the beat', 'data-tip': `Snap to the beat\nWhen it is on, shapes, selections, moves, glide dots and the start of each stroke land exactly on the beat grid (${app.gridInfo().name || '4/4'}, ${Math.round(app.gridInfo().bpm)} BPM).\nPut in a rhythm to set the grid, or change the speed in Lab mode.\nFor a recording, use Filters ▸ Time ▸ Fix the timing.`, html: icon('beat') });
+    bm.onclick = () => { st.snapBeat = !st.snapBeat; app.emit('grid'); render(); };
+    beat.append(bm);
+    if (lab) {
+      const bpm = h('input', { class: 'field', type: 'number', min: 30, max: 480, step: 1, value: Math.round(app.gridInfo().bpm), style: 'width:68px', 'aria-label': 'Beats per minute', 'data-tip': 'Speed of the beat grid (BPM)' });
+      bpm.onchange = () => app.setBpm(+bpm.value);
+      beat.append(bpm, h('span', { class: 'tonic-fine' }, 'BPM'));
+    }
+    bar.append(snap, beat, tonicControl(app, lab));
   };
   app.on('tool', render); app.on('mode', render); app.on('tuning', render); app.on('load', render);
+  app.doc.on('load', render); app.on('grid', render);
   app.on('params', (t) => { if (t === app.tools.current && !bar.contains(document.activeElement)) render(); });
   render();
+}
+
+const NOTE = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+let moveToo = false;
+/** Tonic (key) slider: note steps; in Lab also ±50 cents and "move my sound too". */
+function tonicControl(app, lab) {
+  const tun = app.doc.project.settings.tuning;
+  const semi = () => ((Math.round(tun.root) - 60) % 12 + 12) % 12;
+  const cents = () => Math.round((tun.root - Math.round(tun.root)) * 100);
+  const name = h('span', { class: 'tonic-name', 'aria-live': 'polite' }, NOTE[semi()]);
+  const fineLbl = h('span', { class: 'tonic-fine lab-only' });
+  const showFine = () => { fineLbl.textContent = `${cents() >= 0 ? '+' : ''}${cents()}¢ · ${midiToFreq(tun.root).toFixed(2)} Hz`; };
+  showFine();
+  const key = h('input', { type: 'range', min: 0, max: 11, step: 1, value: semi(), 'aria-label': 'Key (tonic)', title: 'The key: which note is home' });
+  let startRoot = tun.root;
+  key.addEventListener('pointerdown', () => { startRoot = tun.root; });
+  key.addEventListener('keydown', () => { startRoot = tun.root; });
+  key.oninput = () => {
+    const r = 60 + +key.value + cents() / 100;
+    name.textContent = NOTE[+key.value]; app.setTonic(r); showFine();
+    app.audio.blip([{ f: midiToFreq(r), a: 1 }, { f: midiToFreq(r + 7), a: 0.4 }, { f: midiToFreq(r + 12), a: 0.3 }], 0.25);
+  };
+  key.onchange = () => {
+    if (moveToo) { let d = tun.root - startRoot; if (d > 6) d -= 12; if (d < -6) d += 12; app.transposeAll(d); }
+    startRoot = tun.root;
+  };
+  const wrap = h('div', { class: 'tonic', title: 'Key' }, h('span', { class: 'ic', html: icon('key') }), key, name, fineLbl);
+  if (lab) {
+    const fine = h('input', { type: 'range', min: -50, max: 50, step: 1, value: cents(), 'aria-label': 'Fine tune (cents)', title: 'Fine tune in cents', style: 'width:80px' });
+    fine.oninput = () => { app.setTonic(60 + semi() + +fine.value / 100); showFine(); };
+    const mv = h('input', { type: 'checkbox', id: 'tonic-move', 'aria-label': 'Move my sound too' }); mv.checked = moveToo;
+    mv.onchange = () => { moveToo = mv.checked; };
+    wrap.append(fine, h('label', { class: 'toggle', for: 'tonic-move', title: 'Changing the key also moves everything you drew' }, mv, 'move sound'));
+  }
+  return wrap;
 }
 
 function paramControl(app, t, q, value, big) {
@@ -123,7 +166,7 @@ export function buildPanel(app) {
   const render = () => {
     panel.innerHTML = '';
     const doc = app.doc, lab = app.isLab();
-    const add = h('button', { class: 'iconbtn sm', title: 'New layer', 'aria-label': 'New layer', html: icon('plus') });
+    const add = h('button', { class: 'iconbtn sm', 'data-tip': 'New layer\nAdds an empty layer on top, like a new instrument.', 'aria-label': 'New layer', html: icon('plus') });
     add.onclick = () => app.doc.addLayer();
     panel.append(h('h2', {}, 'Layers', add));
     const list = h('div', { class: 'layers' });
@@ -141,18 +184,18 @@ export function buildPanel(app) {
         const done = () => { if (inp.value.trim()) doc.setProp(l.id, 'name', inp.value.trim()); render(); };
         inp.onblur = done; inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.value = l.name; inp.blur(); } };
       };
-      const eye = h('button', { class: 'iconbtn sm', title: l.visible ? 'Hide and mute' : 'Show and unmute', 'aria-label': 'Visible', html: icon(l.visible ? 'eye' : 'eyeOff') });
+      const eye = h('button', { class: 'iconbtn sm', 'data-tip': l.visible ? 'Hide and mute\nHides this layer and silences it. Click again to bring it back.' : 'Show and unmute\nBrings this layer back into the picture and the sound.', 'aria-label': 'Visible', html: icon(l.visible ? 'eye' : 'eyeOff') });
       eye.onclick = () => doc.setProp(l.id, 'visible', !l.visible);
-      const solo = h('button', { class: 'iconbtn sm solo' + (l.solo ? ' on' : ''), title: 'Solo: hear only this', 'aria-label': 'Solo' }, 'S');
+      const solo = h('button', { class: 'iconbtn sm solo' + (l.solo ? ' on' : ''), 'data-tip': 'Solo\nHear only this layer (and any other soloed ones). Great for checking one part.', 'aria-label': 'Solo' }, 'S');
       solo.onclick = () => doc.setProp(l.id, 'solo', !l.solo);
-      const tile = h('button', { class: 'iconbtn sm' + (l.tiled ? ' on' : ''), title: 'Show as its own live tile', 'aria-label': 'Tile', html: icon('tiles') });
+      const tile = h('button', { class: 'iconbtn sm' + (l.tiled ? ' on' : ''), 'data-tip': 'Own tile\nGives this layer its own live canvas next to the main one. You can also drag the layer onto the canvas.', 'aria-label': 'Tile', html: icon('tiles') });
       tile.onclick = () => doc.setProp(l.id, 'tiled', !l.tiled);
       row.append(chip, nm, h('span', { class: 'btns' }, eye, solo, tile));
-      const vol = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: l.gain, 'aria-label': mod ? 'Strength' : 'Volume', title: mod ? 'How strongly it shapes the layer below' : 'Volume' });
+      const vol = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: l.gain, 'aria-label': mod ? 'Strength' : 'Volume', 'data-tip': mod ? 'Strength\nHow strongly this layer shapes the one below it.' : 'Volume\nHow loud this layer is in the mix.' });
       let volStart = null;
       vol.oninput = () => { if (volStart === null) volStart = l.gain; doc.setProp(l.id, 'gain', +vol.value, false); };
       vol.onchange = () => { const v = +vol.value; doc.setProp(l.id, 'gain', volStart ?? v, false); doc.setProp(l.id, 'gain', v); volStart = null; };
-      const bsel = h('select', { 'aria-label': 'How this layer joins in', title: 'Mix: plays along. Filter / Gate: shapes the layer below.' });
+      const bsel = h('select', { 'aria-label': 'How this layer joins in', 'data-tip': 'How it joins in\nMix: plays along with the others.\nFilter: works like a sieve on the layer below; dark parts make it quieter.\nGate: only the parts you paint let the layer below through.\nⓘ Blend modes are applied in the dB domain to the nearest sounding layer below.' });
       for (const b of blends) bsel.append(h('option', { value: b.id, ...(l.blend === b.id ? { selected: true } : {}) }, b.name));
       bsel.onchange = () => doc.setProp(l.id, 'blend', bsel.value);
       row.append(h('div', { class: 'row2' }, h('span', {}, mod ? 'shape' : 'vol'), vol, bsel));

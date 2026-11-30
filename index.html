@@ -12,18 +12,22 @@
     <div class="brand" aria-label="CLYPT"><span>C</span><span>L</span><span>Y</span><span>P</span><span>T</span></div>
     <nav class="menubar" id="menubar" aria-label="Menus"></nav>
     <div class="transport">
-      <button class="playbig" id="play" title="Play / stop (Space)" aria-label="Play"></button>
-      <button class="iconbtn" id="loop" title="Loop (uses the selection if there is one)"></button>
+      <button class="playbig" id="play" data-tip="Play / stop&#10;Hear the whole picture from where the playhead is. Keep drawing while it plays: changes are heard on the next pass.&#10;⌨ Space" aria-label="Play"></button>
+      <button class="iconbtn" id="loop" data-tip="Loop&#10;Play round and round. If you have selected some sound, only that part loops.&#10;ⓘ Loop points are sample-exact in the audio worklet."></button>
+      <button class="iconbtn" id="mic" data-tip="Record&#10;Hum, sing, whistle or clap into the microphone. Your take becomes a new layer you can paint on.&#10;Turn on “play my picture” to record over the music: it lines up for you.&#10;ⓘ Raw input; overdubs are placed at the playhead minus input and output latency." aria-label="Record"></button>
+      <button class="iconbtn" id="rhythms" data-tip="Rhythms&#10;A palette of classic beats from West Africa, Cuba, Brazil, the Middle East, the Balkans, India, Spain and pop, sorted by time signature. Hear one, then put it in.&#10;ⓘ Timelines after Toussaint; durub, aksak, tala thekas and flamenco compás." aria-label="Rhythms"></button>
       <span class="clock lab-only" id="clock">0.00 s</span>
     </div>
     <div class="top-right">
-      <button class="iconbtn" id="tiles" title="Split into live tiles, one per layer"></button>
-      <button class="iconbtn" id="link" title="Linked: tiles play together. Unlinked: each tile plays on its own." hidden></button>
+      <button class="iconbtn" id="live" aria-label="Live" data-tip="Live&#10;Performance mode: every layer becomes a pad you switch on and off in time with the loop, and you can record loop after loop on top.&#10;⌨ Shift+L"></button>
+      <button class="iconbtn" id="studio" aria-label="Studio view" data-tip="Studio view&#10;The picture fills the whole screen and the toolbars float on top. Drag them by their handles; fold them away when you need room.&#10;⌨ F"></button>
+      <button class="iconbtn" id="tiles" data-tip="Tiles&#10;Split the screen so every layer gets its own live canvas. You can paint and play them all at once."></button>
+      <button class="iconbtn" id="link" data-tip="Link tiles&#10;Linked: all tiles play together. Unlinked: each tile has its own play button, loop and speed, like separate loopers." hidden></button>
       <div class="modeswitch" role="group" aria-label="Mode">
-        <button id="mode-play" class="on" title="Simple: no numbers">Play</button>
-        <button id="mode-lab" title="Everything: numbers, theory, settings">Lab</button>
+        <button id="mode-play" class="on" data-tip="Play mode&#10;Simple: big buttons, no numbers.&#10;⌨ ` (backtick) switches modes">Play</button>
+        <button id="mode-lab" data-tip="Lab mode&#10;Everything: Hz and dB readouts, every setting, and a card on each tool saying where it comes from and how it works.">Lab</button>
       </div>
-      <button class="iconbtn panel-toggle" id="panel-toggle" title="Layers"></button>
+      <button class="iconbtn panel-toggle" id="panel-toggle" data-tip="Layers&#10;Show or hide the layers panel."></button>
     </div>
   </header>
 

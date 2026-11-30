@@ -152,6 +152,23 @@ export class View {
     if (app.doc.project.settings.tuning.snap && tun.length < 400) {
       for (const b of tun) this.pitchLine(g, b, 'rgba(148,88,92,0.28)', 1);
     }
+    // beat grid from the last rhythm placed (bars strong, groups faint)
+    const bg = app.doc.project.settings.grid || app.doc.project.settings.snapBeat ? app.gridInfo() : null;
+    if (bg && bg.bpm) {
+      const sf = 60 / bg.bpm / bg.beat * FPS, cyc = sf * bg.steps;
+      const px = Math.abs(ax.toPix(ax.s.t0 + sf, 0)[ax.horizontal ? 0 : 1] - ax.toPix(ax.s.t0, 0)[ax.horizontal ? 0 : 1]);
+      const lo = freqBin(Math.max(FMIN, ax.s.fLo)), hi = freqBin(Math.min(FMAX, ax.s.fHi));
+      for (let c = Math.floor((ax.s.t0 - bg.f0) / cyc); bg.f0 + c * cyc <= ax.s.t1; c++) {
+        let acc = 0;
+        bg.groups.forEach((gsz, gi) => {
+          const f = bg.f0 + c * cyc + acc * sf; acc += gsz;
+          if (f < ax.s.t0 || f > ax.s.t1 || (gi && px * gsz < 6)) return;
+          const a = ax.toPix(f, lo), b = ax.toPix(f, hi);
+          g.strokeStyle = gi ? 'rgba(148,88,92,0.16)' : 'rgba(148,88,92,0.42)'; g.lineWidth = gi ? 1 : 1.5;
+          g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+        });
+      }
+    }
     // ruler
     this.drawRuler(g, lab);
     // analyser overlays

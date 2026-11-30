@@ -88,6 +88,10 @@ export function createCtx(o) {
     },
     layer(id) { return o.layers ? o.layers(id) : null; },
     snap(bin) { return ctx.tuning.bins.length ? snapBin(ctx.tuning.bins, bin) : bin; },
+    /** Beat grid: { bpm, beat, steps, groups, f0, stepFrames }. */
+    grid: o.grid || null,
+    /** Nearest beat-grid step (frames). Returns the frame unchanged if there is no grid. */
+    snapTime(frame) { const g = ctx.grid; if (!g) return frame; return g.f0 + Math.round((frame - g.f0) / g.stepFrames) * g.stepFrames; },
     overlays: [],
     overlay(data) { ctx.overlays.push(data); },
 

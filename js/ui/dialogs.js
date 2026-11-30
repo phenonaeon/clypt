@@ -3,6 +3,7 @@
 import { h, control, toast, popover, modal, closePopovers } from './controls.js';
 import { icon } from './icons.js';
 import { sourceCard } from './panels.js';
+import { trickTip } from './tips.js';
 import { PITCH_SCALES, TIME_DIRS } from '../axes.js';
 
 const MENU_ORDER = ['Transform', 'Blur', 'Time', 'Pitch', 'Space', 'Loudness', 'Colour', 'Make', 'Look'];
@@ -23,6 +24,8 @@ export function buildMenus(app) {
       sep(),
       item('Bring in a sound…', () => app.importSound()),
       item('Bring in a picture…', () => app.importPicture()),
+      item('Record from the microphone…', () => app.openRecorder()),
+      item('Rhythms from around the world…', () => app.openRhythms()),
       sep(),
       item('Export sound (WAV)', () => app.exportWav(false)),
       item('Export this layer (WAV)', () => app.exportWav(true)),
@@ -50,13 +53,13 @@ export function buildMenus(app) {
     ],
     Filters: () => {
       const lab = app.isLab(), out = [];
-      const all = app.registry.list(['filter', 'generator', 'analyser']).filter(t => !t.lab || lab);
+      const all = app.registry.list(['filter', 'generator', 'analyser']).filter(t => (!t.lab || lab) && !t.palette);
       const groups = [...new Set([...MENU_ORDER, ...all.map(t => t.menu || 'More')])];
       for (const g of groups) {
         const ts = all.filter(t => (t.menu || 'More') === g);
         if (!ts.length) continue;
         out.push(grp(g));
-        for (const t of ts) out.push(item(t.name, () => openFilter(app, t)));
+        for (const t of ts) { const b = item(t.name, () => openFilter(app, t)); b.dataset.tip = trickTip(t); out.push(b); }
       }
       if (app.overlays.length) { out.push(sep()); out.push(item('Clear the marks', () => { app.overlays = []; })); }
       return out;

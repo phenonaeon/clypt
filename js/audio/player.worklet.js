@@ -73,6 +73,8 @@ class ClyptPlayer extends AudioWorkletProcessor {
     for (let s = 0; s < n; s++) {
       oL[s] = soft(oL[s]); if (oR !== oL) oR[s] = soft(oR[s]);
     }
+    const mh = this.heads.get('main');
+    globalThis.__clyptMain = mh ? { pos: mh.pos, playing: mh.playing, frame: currentFrame } : null;
     if ((this.tick += n) >= 1024) {
       this.tick = 0;
       const pos = {};
@@ -87,3 +89,38 @@ function soft(x) {
   const x2 = x * x; return x * (27 + x2) / (27 + 9 * x2);
 }
 registerProcessor('clypt-player', ClyptPlayer);
+
+// Microphone recorder: streams input in chunks with a peak level, and notes where the main
+// playhead was on its first block so overdubs line up sample-accurately.
+class ClyptRecorder extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.on = true; this.started = false; this.size = 2048; this.fill = 0;
+    this.bufL = new Float32Array(this.size); this.bufR = new Float32Array(this.size); this.peak = 0;
+    this.port.onmessage = (e) => { if (e.data === 'stop') { this.flush(); this.port.postMessage({ type: 'done' }); this.on = false; } };
+  }
+  flush() {
+    if (!this.fill) return;
+    const L = this.bufL.slice(0, this.fill), R = this.bufR.slice(0, this.fill);
+    this.port.postMessage({ type: 'chunk', L, R, peak: this.peak }, [L.buffer, R.buffer]);
+    this.fill = 0; this.peak = 0;
+  }
+  process(inputs) {
+    if (!this.on) return false;
+    const inp = inputs[0];
+    if (!inp || !inp.length) return true;
+    if (!this.started) {
+      this.started = true;
+      const m = globalThis.__clyptMain;
+      this.port.postMessage({ type: 'start', mainPos: m && m.playing ? m.pos : null, frame: currentFrame });
+    }
+    const a = inp[0], b = inp[1] || inp[0];
+    for (let i = 0; i < a.length; i++) {
+      this.bufL[this.fill] = a[i]; this.bufR[this.fill] = b[i];
+      const p = Math.abs(a[i]); if (p > this.peak) this.peak = p;
+      if (++this.fill === this.size) this.flush();
+    }
+    return true;
+  }
+}
+registerProcessor('clypt-recorder', ClyptRecorder);

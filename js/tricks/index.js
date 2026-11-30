@@ -6,4 +6,6 @@ export const BUILTIN = [
   './builtin/filters.js',
   './builtin/extras.js',
   './builtin/blends.js',
+  './builtin/rhythm.js',
+  './builtin/correct.js',
 ].map(p => new URL(p, import.meta.url).href);
