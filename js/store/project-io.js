@@ -37,15 +37,94 @@ export function unpack({ header, blobs }) {
 }
 
 // ---- browser autosave -------------------------------------------------------------------
-export async function autosave(project, undo, thumb) {
-  const { header, blobs } = pack(project, undo);
-  const ok = await idb.put('projects', project.id, { header, blobs, thumb, name: project.name, updated: project.updated });
-  await idb.put('meta', 'last', project.id);
+// Layout (v2): 'projects'[pid] = small header (no grids). 'layers'[pid/lid] = { L, R },
+// 'layers'[pid/lid/src] = imported audio (written once), 'layers'[pid/undo] = recent undo.
+// Only layers that changed are written, so a save costs one layer, not the whole picture.
+const lkey = (pid, lid) => `${pid}/${lid}`;
+/** Layers are stored in tiles of CHUNK frames (~3 s), so a stroke rewrites one tile, not the layer. */
+export const CHUNK = 256;
+const MAX_CHUNKS = 64; // 60 s = 21 tiles; generous upper bound for clean-up
+const ckey = (pid, lid, c) => `${pid}/${lid}/c${c}`;
+const B = 1024;
+/** Mark frames f0..f1 of a layer as needing a save. */
+export function markDirty(track, lid, f0, f1) {
+  let s = track.dirty.get(lid);
+  if (s === 'all') return;
+  if (f0 === undefined) { track.dirty.set(lid, 'all'); return; }
+  if (!s) track.dirty.set(lid, (s = new Set()));
+  for (let c = Math.floor(f0 / CHUNK); c <= Math.floor(f1 / CHUNK); c++) s.add(c);
+}
+export const newTrack = () => ({ dirty: new Map(), saved: new Set(), savedSrc: new Set() });
+function headerOf(project) {
+  const layers = project.layers.map(l => ({ id: l.id, name: l.name, gain: l.gain, visible: l.visible, solo: l.solo, blend: l.blend, tiled: l.tiled, tileAxes: l.tileAxes || null, hasSource: !!l.source, mono: !!(l.source && l.source.pcmR === l.source.pcmL) }));
+  return { app: 'CLYPT', version: 2, saved: Date.now(), project: { ...project, layers } };
+}
+
+/**
+ * Save what changed. track = { dirty: Set<lid>, saved: Set<lid>, savedSrc: Set<lid> } is kept by
+ * the caller across saves; withUndo also stores recent undo (done when leaving the page).
+ */
+export async function autosave(project, track, { undo = null, thumb = null } = {}) {
+  const pid = project.id, F = project.F, nC = Math.ceil(F / CHUNK);
+  const live = new Set(project.layers.map(l => l.id));
+  for (const l of project.layers) {
+    const d = track.dirty.get(l.id);
+    const chunks = !track.saved.has(l.id) || d === 'all' ? [...Array(nC).keys()] : d ? [...d].filter(c => c < nC) : [];
+    for (const c of chunks) {
+      const a = c * CHUNK * B, z = Math.min(F, (c + 1) * CHUNK) * B;
+      if (!(await idb.put('layers', ckey(pid, l.id, c), { L: l.L.slice(a, z), R: l.R.slice(a, z) }))) return false;
+    }
+    if (chunks.length || !track.saved.has(l.id)) { track.saved.add(l.id); track.dirty.delete(l.id); }
+    if (l.source && !track.savedSrc.has(l.id)) {
+      const s = l.source;
+      if (!(await idb.put('layers', `${lkey(pid, l.id)}/src`, { pcmL: s.pcmL, pcmR: s.pcmR === s.pcmL ? null : s.pcmR, baseL: s.baseL, baseR: s.baseR }))) return false;
+      track.savedSrc.add(l.id);
+    }
+  }
+  for (const id of [...track.saved]) if (!live.has(id)) { await deleteLayerRecords(pid, id); track.saved.delete(id); track.savedSrc.delete(id); }
+  if (undo) {
+    const { header, blobs } = pack({ ...project, layers: [] }, undo);
+    await idb.put('layers', `${pid}/undo`, { undo: header.undo, blobs });
+  }
+  const rec = { header: headerOf(project), name: project.name, updated: project.updated, v: 2 };
+  if (thumb) rec.thumb = thumb; else { const old = await idb.get('projects', pid); if (old && old.thumb) rec.thumb = old.thumb; }
+  const ok = await idb.put('projects', pid, rec);
+  await idb.put('meta', 'last', pid);
   return !!ok;
 }
+
+/** Load a saved picture. Returns { project, undo, track } (track says what is already stored). */
 export async function loadSaved(id) {
   const rec = await idb.get('projects', id);
-  return rec ? unpack(rec) : null;
+  if (!rec) return null;
+  if (rec.blobs) { const u = unpack(rec); return { ...u, track: newTrack() }; } // v1: rewritten on next save
+  const p = rec.header.project, track = newTrack(), F = p.F, nC = Math.ceil(F / CHUNK);
+  const layers = [];
+  for (const m of p.layers) {
+    const g = { L: new Float32Array(F * B), R: new Float32Array(F * B) };
+    let found = false;
+    for (let c = 0; c < nC; c++) {
+      const t = await idb.get('layers', ckey(id, m.id, c));
+      if (!t) continue;
+      g.L.set(t.L.subarray(0, Math.min(t.L.length, g.L.length - c * CHUNK * B)), c * CHUNK * B);
+      g.R.set(t.R.subarray(0, Math.min(t.R.length, g.R.length - c * CHUNK * B)), c * CHUNK * B);
+      found = true;
+    }
+    if (!found) continue;
+    let source = null;
+    if (m.hasSource) {
+      const s = await idb.get('layers', `${lkey(id, m.id)}/src`);
+      if (s) { source = { pcmL: s.pcmL, pcmR: s.pcmR || s.pcmL, baseL: s.baseL, baseR: s.baseR }; track.savedSrc.add(m.id); }
+    }
+    const { hasSource, mono, ...meta } = m; void hasSource; void mono;
+    layers.push({ ...meta, L: g.L, R: g.R, source });
+    track.saved.add(m.id);
+  }
+  if (!layers.length) return null;
+  let undo = [];
+  const u = await idb.get('layers', `${id}/undo`);
+  if (u) { try { undo = unpack({ header: { project: { layers: [] }, undo: u.undo }, blobs: u.blobs }).undo; } catch { undo = []; } }
+  return { project: { ...p, layers }, undo, track };
 }
 export async function lastProjectId() { return idb.get('meta', 'last'); }
 export async function listProjects() {
@@ -53,7 +132,16 @@ export async function listProjects() {
   return all.map(({ key, value }) => ({ id: key, name: value.name, updated: value.updated, thumb: value.thumb, seconds: value.header?.project ? Math.round(value.header.project.F / 86.13) : 0 }))
     .sort((a, b) => b.updated - a.updated);
 }
-export async function deleteProject(id) { return idb.del('projects', id); }
+async function deleteLayerRecords(pid, lid) {
+  for (let c = 0; c < MAX_CHUNKS; c++) await idb.del('layers', ckey(pid, lid, c));
+  await idb.del('layers', lkey(pid, lid)); await idb.del('layers', `${lkey(pid, lid)}/src`);
+}
+export async function deleteProject(id) {
+  const rec = await idb.get('projects', id);
+  for (const m of rec?.header?.project?.layers || []) await deleteLayerRecords(id, m.id);
+  await idb.del('layers', `${id}/undo`);
+  return idb.del('projects', id);
+}
 
 // ---- .clypt files -----------------------------------------------------------------------
 export async function toFileBlob(project, undo, extra) {

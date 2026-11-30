@@ -93,7 +93,16 @@ const rms = (x, a = 0, z = x.length) => { let s = 0; for (let i = a; i < z; i++)
   check('Onset detection finds every hit (±1 frame)', ok, `expected ${hits.join(',')} got ${on.join(',')}`);
 }
 
-// 7. Render speed
+// 7. Loudness safety: a solid wall of paint is capped (no full-scale blast)
+{
+  const F = 120, L = new Float32Array(F * B).fill(0.62), R = new Float32Array(F * B).fill(0.62);
+  const r = renderRange({ L, R, F }, 0, F - 1);
+  let pk = 0; for (let i = 4 * H; i < (F - 4) * H; i++) pk = Math.max(pk, Math.abs(r.L[i]));
+  const db = 20 * Math.log10(rms(r.L, 4 * H, (F - 4) * H));
+  check('A solid wall of paint stays below full scale (RMS ≤ −13 dB)', db <= -13 && pk < 1.2, `RMS ${db.toFixed(1)} dBFS, peak ${pk.toFixed(2)}`);
+}
+
+// 8. Render speed
 {
   const F = 172, L = new Float32Array(F * B), R = new Float32Array(F * B);
   for (let f = 0; f < F; f++) for (let b = 200; b < 400; b += 3) { L[f * B + b] = 0.6; R[f * B + b] = 0.6; }

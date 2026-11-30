@@ -1,5 +1,5 @@
 // Tiny IndexedDB wrapper. Every call fails soft (returns null) when storage is blocked.
-const DB = 'clypt', VER = 1;
+const DB = 'clypt', VER = 2;
 let dbp = null;
 
 function open() {
@@ -9,7 +9,7 @@ function open() {
       const r = indexedDB.open(DB, VER);
       r.onupgradeneeded = () => {
         const db = r.result;
-        for (const s of ['projects', 'tricks', 'meta']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
+        for (const s of ['projects', 'tricks', 'meta', 'layers']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => res(null);

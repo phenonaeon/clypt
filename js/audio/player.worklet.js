@@ -70,23 +70,36 @@ class ClyptPlayer extends AudioWorkletProcessor {
         }
       }
     }
+    // master peak limiter (instant attack, ~150 ms release, ceiling -1 dBFS); the soft
+    // clipper is only a backstop
+    const ceil = 0.89, rel = this.rel || (this.rel = 1 - Math.exp(-1 / (0.15 * sampleRate)));
+    let g = this.g ?? 1;
     for (let s = 0; s < n; s++) {
-      oL[s] = soft(oL[s]); if (oR !== oL) oR[s] = soft(oR[s]);
+      const pk = Math.max(Math.abs(oL[s]), Math.abs(oR[s]));
+      const want = pk * g > ceil ? ceil / pk : 1;
+      g = want < g ? want : g + (1 - g) * rel;
+      if (pk * g > ceil) g = ceil / pk;
+      oL[s] = soft(oL[s] * g); if (oR !== oL) oR[s] = soft(oR[s] * g);
     }
+    this.g = g;
+    this.minG = Math.min(this.minG ?? 1, g);
     const mh = this.heads.get('main');
     globalThis.__clyptMain = mh ? { pos: mh.pos, playing: mh.playing, frame: currentFrame } : null;
     if ((this.tick += n) >= 1024) {
       this.tick = 0;
       const pos = {};
       for (const [id, h] of this.heads) pos[id] = { pos: h.pos, playing: h.playing };
-      this.port.postMessage({ type: 'pos', pos });
+      this.port.postMessage({ type: 'pos', pos, limit: this.minG ?? 1 });
+      this.minG = 1;
     }
     return true;
   }
 }
 function soft(x) {
-  if (x > 3) return 1; if (x < -3) return -1;
-  const x2 = x * x; return x * (27 + x2) / (27 + 9 * x2);
+  // transparent below 0.9, smooth saturation above (only reached if the limiter misses)
+  const a = Math.abs(x);
+  if (a <= 0.9) return x;
+  return Math.sign(x) * (0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1));
 }
 registerProcessor('clypt-player', ClyptPlayer);
 

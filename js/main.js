@@ -59,7 +59,7 @@ class App extends Emitter {
     let restored = false;
     try {
       const last = await io.lastProjectId();
-      if (last) { const s = await io.loadSaved(last); if (s) { this.loadProject(s.project, s.undo); restored = true; } }
+      if (last) { const s = await io.loadSaved(last); if (s) { this.loadProject(s.project, s.undo, s.track); restored = true; } }
     } catch (e) { console.warn('Could not restore', e); }
     if (!restored) { this.doc.newProject({ seconds: 12 }); drawDemo(this.doc); this.doc.emit('load', this.doc.project); this.firstRun = true; }
     this.setMode(LS.get('clypt.mode', 'play'), true);
@@ -78,9 +78,10 @@ class App extends Emitter {
     window.clypt = this; // handy for the console and tests
   }
 
-  loadProject(project, undo = []) {
+  loadProject(project, undo = [], track = null) {
     for (const l of project.layers) { l.tiled ??= false; if (l.tileAxes === undefined) l.tileAxes = null; }
     project.settings = { render: { mode: 'tones', glIters: 4 }, tuning: { snap: false, scale: 'pentatonic', root: 60, custom: null }, linked: true, ...project.settings };
+    this._pendingTrack = track;
     this.doc.load(project, undo, []);
   }
 
@@ -88,6 +89,9 @@ class App extends Emitter {
     const doc = this.doc;
     doc.on('load', () => {
       this.selection = null; this.overlays = [];
+      // what is already stored in the browser for this picture (nothing, for a new one)
+      this.saveTrack = this._pendingTrack || io.newTrack();
+      this._pendingTrack = null; this._compQ = null;
       this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
       this.updateComposite(0, doc.F - 1);
       this.audio.setRender({ ...doc.project.settings.render });
@@ -99,18 +103,23 @@ class App extends Emitter {
     doc.on('change', ({ id, f0, f1 }) => {
       this.updateComposite(f0, f1);
       for (const v of this.views.values()) if (v.kind === 'main' || v.layerId === id) v.invalidate(f0, f1);
+      io.markDirty(this.saveTrack, id, f0, f1);
       this.scheduleSave();
     });
-    doc.on('structure', () => {
-      if (!this.composite || this.composite.L.length !== doc.F * B) this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
-      this.updateComposite(0, doc.F - 1);
+    doc.on('structure', (reason) => {
+      const resized = !this.composite || this.composite.L.length !== doc.F * B;
+      if (resized) this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
+      // resizes and structural undos can swap grid arrays: store every layer again
+      if (reason === 'resize' || reason === 'undo') for (const l of doc.layers) io.markDirty(this.saveTrack, l.id);
       for (const v of this.views.values()) { v.axes.clampRange(doc.F); v.axes.build(); }
-      this.layoutViews(); this.invalidateAll(); this.scheduleSave();
+      this.layoutViews();
+      if (resized) { this.updateComposite(0, doc.F - 1); this.invalidateAll(); } else this.recomputeComposite();
+      this.scheduleSave();
     });
     doc.on('prop', ({ key, id }) => {
       if (key === 'tiled') this.layoutViews();
       if (key === 'name') for (const v of this.views.values()) v.updateName();
-      if (key === 'visible' || key === 'blend' || key === 'gain') { const l = doc.layer(id); if (key !== 'gain' || (l && doc.isModifier(l))) { this.updateComposite(0, doc.F - 1); this.invalidateAll(); } }
+      if (key === 'visible' || key === 'blend' || key === 'gain') { const l = doc.layer(id); if (key !== 'gain' || (l && doc.isModifier(l))) this.recomputeComposite(); }
       if (key === 'solo' || key === 'visible') this.audio.sendParams();
       this.scheduleSave();
     });
@@ -125,13 +134,49 @@ class App extends Emitter {
   updateComposite(f0, f1) {
     const doc = this.doc, c = this.composite;
     if (!c) return;
-    const a = f0 * B, z = (f1 + 1) * B;
-    c.L.fill(0, a, z); c.R.fill(0, a, z);
-    for (const l of doc.layers) {
-      if (!l.visible || doc.isModifier(l)) continue;
-      const e = doc.effectiveRows(l.id, f0, f1);
-      for (let k = 0; k < e.L.length; k++) { if (e.L[k] > c.L[a + k]) c.L[a + k] = e.L[k]; if (e.R[k] > c.R[a + k]) c.R[a + k] = e.R[k]; }
+    const a = f0 * B, z = (f1 + 1) * B, CL = c.L, CR = c.R;
+    CL.fill(0, a, z); CR.fill(0, a, z);
+    // straight from the layer arrays (no copies); modifiers are combined per cell only where present
+    doc.layers.forEach((l, i) => {
+      if (!l.visible || doc.isModifier(l)) return;
+      const mods = doc.modifiersOf(i).map(m => ({ m, bl: doc.blendLookup(m.blend) })).filter(x => x.bl);
+      const LL = l.L, LR = l.R;
+      if (!mods.length) {
+        for (let k = a; k < z; k++) { const x = LL[k], y = LR[k]; if (x > CL[k]) CL[k] = x; if (y > CR[k]) CR[k] = y; }
+        return;
+      }
+      for (let k = a; k < z; k++) {
+        let x = LL[k], y = LR[k];
+        if (x <= 0 && y <= 0) continue;
+        for (const { m, bl } of mods) { x = bl.combine(x, m.L[k], m.gain); y = bl.combine(y, m.R[k], m.gain); }
+        if (x > CL[k]) CL[k] = x; if (y > CR[k]) CR[k] = y;
+      }
+    });
+  }
+  /**
+   * Rebuild the whole combined picture without freezing the screen: done in slices over the
+   * next animation frames, visible part first. Sound is unaffected (the audio thread mutes instantly).
+   */
+  recomputeComposite() {
+    const F = this.doc.F, s = this.mainView ? this.mainView.axesState : null;
+    const v0 = s ? Math.max(0, Math.floor(s.t0)) : 0, v1 = s ? Math.min(F - 1, Math.ceil(s.t1)) : F - 1;
+    const ranges = [[v0, v1]];
+    if (v0 > 0) ranges.push([0, v0 - 1]);
+    if (v1 < F - 1) ranges.push([v1 + 1, F - 1]);
+    this._compQ = { ranges, at: v0 };
+    this.stepComposite(4); // the first slice right away, so a tap shows immediately
+  }
+  stepComposite(budgetMs = 6) {
+    const q = this._compQ; if (!q) return;
+    const t0 = performance.now();
+    while (q.ranges.length && performance.now() - t0 < budgetMs) {
+      const [a, b] = q.ranges[0];
+      const e = Math.min(b, q.at + 63);
+      this.updateComposite(q.at, e);
+      for (const v of this.views.values()) v.invalidate(q.at, e);
+      if (e >= b) { q.ranges.shift(); q.at = q.ranges.length ? q.ranges[0][0] : 0; } else q.at = e + 1;
     }
+    if (!q.ranges.length) this._compQ = null;
   }
   invalidateAll() { for (const v of this.views.values()) v.invalidate(); }
 
@@ -209,6 +254,7 @@ class App extends Emitter {
 
   // ---- per-frame ---------------------------------------------------------------------
   frame(t) {
+    this.stepComposite();
     for (const v of this.views.values()) { v.flush(); v.drawOverlay(t); }
     const playing = this.audio && this.audio.isPlaying('main');
     const pb = document.getElementById('play');
@@ -226,6 +272,7 @@ class App extends Emitter {
   isLab() { return this._mode === 'lab'; }
   setMode(m, silent) {
     this._mode = m; LS.set('clypt.mode', m);
+    this.audio && this.audio.setSafeVolume(m !== 'lab');
     const app = document.getElementById('app');
     app.classList.toggle('mode-lab', m === 'lab'); app.classList.toggle('mode-play', m !== 'lab');
     document.getElementById('mode-play').classList.toggle('on', m !== 'lab');
@@ -319,8 +366,12 @@ class App extends Emitter {
     this.clipboard = { ...r, mask: c.sel.mask ? c.sel.mask.slice() : null, poly: c.sel.poly };
     toast('Copied.');
   }
-  cut() { this.copy(); this.deleteSelection(); }
-  deleteSelection() { this.edit('Delete', (c) => c.clearSelection()); }
+  cut() { if (!this.selection) { toast('Select some sound first (Select box or Lasso), then cut.'); return; } this.copy(); this.deleteSelection(); }
+  /** Deletes only a selection: with nothing selected it never wipes the layer. */
+  deleteSelection() {
+    if (!this.selection) { toast('Nothing is selected, so nothing was deleted. Use the Select box or Lasso first, or the Eraser.'); return; }
+    this.edit('Delete', (c) => c.clearSelection());
+  }
   paste() {
     const cb = this.clipboard; if (!cb) return;
     const doc = this.doc;
@@ -453,14 +504,35 @@ class App extends Emitter {
   }
 
   // ---- saving, opening, importing, exporting -----------------------------------------
-  scheduleSave() { clearTimeout(this._saveT); this._saveT = setTimeout(() => this.saveNow(), 2500); }
-  async saveNow() {
+  /** Autosave a few seconds after the last edit, when the browser is idle, never mid-stroke. */
+  scheduleSave(delay = 2500) {
     clearTimeout(this._saveT);
-    if (!this.doc.project || this._saving) return;
+    this._saveT = setTimeout(() => {
+      if (this.tools.stroke || this._saving) { this.scheduleSave(1000); return; }
+      const go = () => this.saveNow(false);
+      if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 2000 }); else go();
+    }, delay);
+  }
+  /**
+   * Store what changed. A quick save writes only edited layers and the small header; a full
+   * save (leaving the page, switching pictures) also stores recent undo and a new thumbnail.
+   */
+  async saveNow(full = true) {
+    clearTimeout(this._saveT);
+    if (!this.doc.project || !this.saveTrack) return;
+    if (this._saving) { this._saveAgain = this._saveAgain || (full ? 'full' : 'quick'); return; }
     this._saving = true;
-    try { await io.autosave(this.doc.project, this.doc.undo, this.thumb()); }
-    catch (e) { console.warn('Autosave failed', e); }
-    finally { this._saving = false; }
+    try {
+      const now = Date.now(), thumbDue = full || !this._thumbAt || now - this._thumbAt > 30000;
+      const ok = await io.autosave(this.doc.project, this.saveTrack, { undo: full ? this.doc.undo : null, thumb: thumbDue ? this.thumb() : null });
+      if (ok && thumbDue) this._thumbAt = now;
+      if (!ok) this.scheduleSave(5000);
+    } catch (e) { console.warn('Autosave failed', e); }
+    finally {
+      this._saving = false;
+      const again = this._saveAgain; this._saveAgain = null;
+      if (again) this.saveNow(again === 'full');
+    }
   }
   thumb() {
     try {
@@ -475,7 +547,7 @@ class App extends Emitter {
     const s = await io.loadSaved(id);
     if (!s) { toast('That picture could not be opened.'); return; }
     this.stopAll(); this.fileHandle = { handle: null };
-    this.loadProject(s.project, s.undo);
+    this.loadProject(s.project, s.undo, s.track);
     toast(`Opened “${s.project.name}”.`);
   }
   async deleteProject(id) { await io.deleteProject(id); if (id === this.doc.project.id) toast('Deleted from this browser. The picture on screen stays until you close it.'); }
@@ -663,7 +735,8 @@ class App extends Emitter {
         else if (k === 'o') { e.preventDefault(); this.openFile(); }
         return;
       }
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelection(); return; }
+      if (e.key === 'Backspace') { e.preventDefault(); return; } // too easy to hit by accident
+      if (e.key === 'Delete') { e.preventDefault(); this.deleteSelection(); return; }
       if (e.key === '`') { this.setMode(this.isLab() ? 'play' : 'lab'); return; }
       if (e.key === '0') { this.resetZoom(); return; }
       const t = registry.list(['brush', 'shape', 'tool']).find(x => x.key === k && (!x.lab || this.isLab()));

@@ -48,15 +48,29 @@ function hash01(a, b) {
 
 const re = new Float64Array(N), im = new Float64Array(N);
 
+/**
+ * Loudness safety for painted sound: a frame whose partials add up (in power) to more than
+ * DENSE_CAP RMS is scaled down to it. One loud partial (v = 1, RMS 0.18) or a chord passes
+ * untouched; a solid wall of paint becomes loud but never a full-scale blast.
+ */
+export const DENSE_CAP = 0.2;
+
 /** Build one frame's time segment (length N, centred at N/2) from a row of v values. */
-function toneSegment(row, fr, seg) {
+function toneSegment(row, fr, seg, cap = 0) {
   re.fill(0); im.fill(0);
+  let scale = 1;
+  if (cap) {
+    let p = 0;
+    for (let b = 0; b < B; b++) { const v = row[b]; if (v > 0.002) { const a = vToAmp(v); p += a * a; } }
+    const rms = Math.sqrt(p / 2);
+    if (rms > cap) scale = cap / rms;
+  }
   let any = false;
   for (let b = 0; b < B; b++) {
     const v = row[b];
     if (v <= 0.002) continue;
     any = true;
-    const c = vToAmp(v) * 0.5 * N;
+    const c = vToAmp(v) * 0.5 * N * scale;
     const ph = PHI0[b] + OMEGA_H[b] * fr;
     const cr = c * Math.cos(ph), ci = c * Math.sin(ph);
     const p = P[b];
@@ -92,18 +106,19 @@ export function renderRange(layer, f0, f1, opts = {}) {
   const outL = new Float32Array(len), outR = new Float32Array(len);
   const segL = new Float64Array(N), segR = new Float64Array(N);
   const src = layer.source;
+  const cap = src ? 0 : DENSE_CAP; // imported audio keeps its real level
   for (let fr = f0 - 1; fr <= f1 + 2; fr++) {
     if (fr < 0 || fr >= F) continue;
     const start = fr * H - HALF; // sample index of seg[0]
     let hasL, hasR;
     const editedL = !src || rowEdited(layer.L, src.baseL, fr);
     const editedR = !src || rowEdited(layer.R, src.baseR, fr);
-    if (editedL) hasL = toneSegment(layer.L.subarray(fr * B, fr * B + B), fr, segL);
+    if (editedL) hasL = toneSegment(layer.L.subarray(fr * B, fr * B + B), fr, segL, cap);
     else hasL = pcmSegment(src.pcmL, start, segL);
     if (!editedR && !editedL && src.pcmR === src.pcmL) { segR.set(segL); hasR = hasL; }
     else if (editedR) {
       if (editedL && sameRow(layer.L, layer.R, fr)) { segR.set(segL); hasR = hasL; }
-      else hasR = toneSegment(layer.R.subarray(fr * B, fr * B + B), fr, segR);
+      else hasR = toneSegment(layer.R.subarray(fr * B, fr * B + B), fr, segR, cap);
     } else hasR = pcmSegment(src.pcmR, start, segR);
     if (!hasL && !hasR) continue;
     const a = Math.max(start, s0), z = Math.min(start + N, s0 + len);

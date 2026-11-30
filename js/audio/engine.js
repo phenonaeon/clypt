@@ -32,6 +32,8 @@ export class AudioEngine {
     });
   }
 
+  /** Play mode keeps the master a little lower (kids, headphones). */
+  setSafeVolume(on) { this.safe = on; this.ready.then(() => { this.master.gain.setTargetAtTime(on ? 0.7 : 0.9, this.ctx.currentTime, 0.05); }); }
   async resume() { if (this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch { /* needs a gesture */ } } }
 
   // ---- worker sync --------------------------------------------------------------------
@@ -119,7 +121,7 @@ export class AudioEngine {
     return s / H;
   }
   fromWorklet(m) {
-    if (m.type === 'pos') { const now = performance.now(); for (const [id, p] of Object.entries(m.pos)) this.pos[id] = { ...this.pos[id], ...p, stamp: now }; }
+    if (m.type === 'pos') { const now = performance.now(); this.limit = m.limit ?? 1; for (const [id, p] of Object.entries(m.pos)) this.pos[id] = { ...this.pos[id], ...p, stamp: now }; }
     if (m.type === 'ended') { if (this.pos[m.id]) this.pos[m.id].playing = false; for (const f of this.listeners) f({ type: 'ended', id: m.id }); }
   }
   on(f) { this.listeners.add(f); }

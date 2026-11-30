@@ -35,10 +35,10 @@ export function buildMenus(app) {
       item('Undo', () => app.undo(), 'Ctrl+Z', !app.doc.undo.length),
       item('Redo', () => app.redo(), 'Ctrl+Shift+Z', !app.doc.redo.length),
       sep(),
-      item('Cut', () => app.cut(), 'Ctrl+X'),
+      item('Cut', () => app.cut(), 'Ctrl+X', !app.selection),
       item('Copy', () => app.copy(), 'Ctrl+C'),
       item('Paste', () => app.paste(), 'Ctrl+V', !app.clipboard),
-      item('Delete', () => app.deleteSelection(), 'Del'),
+      item('Delete selection', () => app.deleteSelection(), 'Del', !app.selection),
       sep(),
       item('Select everything', () => app.selectAll(), 'Ctrl+A'),
       item('Let go of selection', () => app.setSelection(null), 'Ctrl+D', !app.selection),
@@ -273,7 +273,7 @@ export function openHelp(app) {
 }
 
 function openKeys() {
-  const rows = [['Space', 'Play / stop'], ['B H N O P T I R U E', 'Brush, harmonic, spray, vowel, pen, words, picture, block, swell, eraser'], ['M L V S', 'Select, lasso, move, slicer'], ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'], ['Ctrl+C / X / V', 'Copy / cut / paste'], ['Del', 'Delete selection'], ['Ctrl+A / Ctrl+D', 'Select all / let go'], ['Ctrl+S / Ctrl+O', 'Save / open'], ['Tab', 'Play / Lab mode'], ['0', 'Reset zoom'], ['Ctrl+wheel / Alt+wheel', 'Zoom time / pitch'], ['Enter / Esc', 'Finish / cancel a glide']];
+  const rows = [['Space', 'Play / stop'], ['B H N O P T I R U E', 'Brush, harmonic, spray, vowel, pen, words, picture, block, swell, eraser'], ['M L V S', 'Select, lasso, move, slicer'], ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'], ['Ctrl+C / X / V', 'Copy / cut / paste'], ['Del', 'Delete selection'], ['Ctrl+A / Ctrl+D', 'Select all / let go'], ['Ctrl+S / Ctrl+O', 'Save / open'], ['` (backtick)', 'Play / Lab mode'], ['F', 'Studio view'], ['Shift+L', 'Live mode (1–9 pads, R loop record)'], ['0', 'Reset zoom'], ['Ctrl+wheel / Alt+wheel', 'Zoom time / pitch'], ['Enter / Esc', 'Finish / cancel a glide']];
   const box = modal(h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, h('h2', {}, 'Keyboard shortcuts'),
     h('dl', { class: 'info', style: 'font-size:13px;gap:6px 18px' }, rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
     h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => box.close() }, 'OK'))));
