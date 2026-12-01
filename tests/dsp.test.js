@@ -5,6 +5,7 @@ import { renderRange, analyse } from '../js/dsp/synthcore.js';
 import { detectOnsets } from '../js/dsp/onsets.js';
 import { createCtx } from '../js/tricks/ctxcore.js';
 import { stretch } from '../js/tricks/builtin/filters.js';
+import { runTrickTests } from './tricks.tests.js';
 
 const results = [];
 const check = (name, pass, detail) => results.push({ name, pass, detail });
@@ -111,6 +112,8 @@ const rms = (x, a = 0, z = x.length) => { let s = 0; for (let i = a; i < z; i++)
   const db = 20 * Math.log10(rms(b.L, 8 * H, (F - 8) * H) / rms(a.L, 8 * H, (F - 8) * H));
   check('8-bit grids render within 0.15 dB of float grids', Math.abs(db) < 0.15, `level difference ${db.toFixed(3)} dB (a quarter of the memory)`);
 }
+
+runTrickTests(check);
 
 // 9. Render speed
 {

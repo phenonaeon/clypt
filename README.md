@@ -18,7 +18,8 @@ Then open http://localhost:5178. It needs a local server, not `file://`, because
 - `js/axes.js`: the single screen ↔ grid mapping. It covers time direction ×4, pitch scale (log, piano keys, linear, mel, Bark), flip, range and zoom.
 - `js/tricks/`: the trick registry, the shared `ctx` API, a worker runner, and the built-ins. Write your own with [TRICKS.md](TRICKS.md).
 - `js/store/`: IndexedDB autosave and `.clypt` files.
-- `tests/dsp.test.html`: DSP checks. Open it through the server.
+- `tunings/`: editable Scala presets for maqam Rast and Bayati and idealised sléndro and pélog. Gamelans differ from ensemble to ensemble, so replace the numbers with your own and load the file with the scale picker.
+- `tests/dsp.test.html`: DSP checks, including every trick from the user-testing report (`tests/tricks.tests.js`). Open it through the server.
 
 `python tools/build.py OUT_DIR` makes the publishable copy, with the CSS inlined.
 

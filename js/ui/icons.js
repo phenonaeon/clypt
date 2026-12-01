@@ -48,6 +48,18 @@ export const ICONS = {
   live: s(`<rect x="7" y="7" width="15" height="15" rx="3" fill="#FF4F8B"/><rect x="26" y="7" width="15" height="15" rx="3" fill="#E8FF3A"/><rect x="7" y="26" width="15" height="15" rx="3" fill="#8FE03A"/><rect x="26" y="26" width="15" height="15" rx="3" fill="#2C5AA0"/><circle cx="33.5" cy="33.5" r="3" fill="#fff" stroke="none"/>`),
   grip: s(`<circle cx="18" cy="16" r="2.5" fill="#1F2826"/><circle cx="30" cy="16" r="2.5" fill="#1F2826"/><circle cx="18" cy="24" r="2.5" fill="#1F2826"/><circle cx="30" cy="24" r="2.5" fill="#1F2826"/><circle cx="18" cy="32" r="2.5" fill="#1F2826"/><circle cx="30" cy="32" r="2.5" fill="#1F2826"/>`),
   key: s(`<path d="M8 36h32M8 36V14h32v22" /><path d="M14 14v13h4V14M22 14v13h4V14M32 14v13h4V14" fill="#1F2826"/><circle cx="24" cy="41" r="2.5" fill="#FF4F8B" stroke="none"/>`),
+  split: s(`<path d="M6 14h16" stroke="#8FE03A" stroke-width="4"/><path d="M6 20h16" stroke="#8FE03A" stroke-width="4"/><path d="M33 8v16M39 8v16" stroke="#FF4F8B" stroke-width="4"/><path d="M24 30l-8 10M24 30l8 10M24 26v4"/>`),
+  glide: s(`<path d="M6 40L42 22M6 28L42 10M6 16L30 4" stroke="#2C5AA0" stroke-width="3"/><path d="M34 40l8-4-2 8" stroke="#FF4F8B" stroke-width="3"/>`),
+  drone: s(`<path d="M24 4v30" stroke-width="3"/><ellipse cx="24" cy="38" rx="11" ry="7" fill="#C79A5B"/><path d="M19 10v22M29 10v22" stroke="#FF8A2A"/><path d="M6 20c3-3 5 3 8 0M34 20c3-3 5 3 8 0" stroke="#2C5AA0"/>`),
+  pluck: s(`<path d="M8 8v32M40 8v32" stroke="#C79A5B" stroke-width="4"/><path d="M8 24c10-14 22 14 32 0" stroke="#FF4F8B" stroke-width="3"/><circle cx="24" cy="24" r="3" fill="#E8FF3A"/>`),
+  wobble: s(`<path d="M6 30l5-14 4 20 5-26 4 22 5-12 4 8 5-16 4 10" stroke="#6A3F8F" stroke-width="3"/>`),
+  chord: s(`<circle cx="18" cy="36" r="5" fill="#FF4F8B"/><circle cx="26" cy="26" r="5" fill="#E8FF3A"/><circle cx="34" cy="16" r="5" fill="#2C5AA0"/><path d="M23 36V12M31 26V8M39 16V6"/>`),
+  ring: s(`<circle cx="24" cy="24" r="14" stroke="#C79A5B" stroke-width="4"/><path d="M14 24h20M24 14v20" stroke="#FF4F8B"/><circle cx="24" cy="24" r="4" fill="#E8FF3A"/>`),
+  morph: s(`<circle cx="13" cy="24" r="8" fill="#FF4F8B"/><rect x="28" y="16" width="16" height="16" rx="2" fill="#2C5AA0"/><path d="M21 24h7" stroke-dasharray="2 3"/>`),
+  phase: s(`<path d="M6 16h4M14 16h4M22 16h4M30 16h4M38 16h4" stroke="#FF4F8B" stroke-width="5"/><path d="M8 32h4M17 32h4M26 32h4M35 32h4" stroke="#2C5AA0" stroke-width="5"/>`),
+  clean: s(`<path d="M30 6L18 30" stroke="#C79A5B" stroke-width="4"/><path d="M12 30h14l4 12H8z" fill="#E8FF3A"/><g fill="#94585C" stroke="none"><circle cx="38" cy="30" r="1.5"/><circle cx="41" cy="38" r="1.2"/><circle cx="35" cy="40" r="1.4"/></g>`),
+  tempo: s(`<circle cx="24" cy="26" r="15" fill="#E8FF3A"/><path d="M24 26V16M24 26l7 5"/><path d="M20 6h8"/>`),
+  cloud: s(`<path d="M12 34a7 7 0 0 1 2-14 10 10 0 0 1 19-3 8 8 0 0 1 3 17z" fill="#A9D4CF"/><path d="M6 42h36" stroke="#FF8A2A" stroke-width="3" stroke-dasharray="1 5"/>`),
   look: s(`<circle cx="21" cy="21" r="10"/><path d="M28 28l10 10" stroke-width="4"/>`),
 };
 

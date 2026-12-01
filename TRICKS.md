@@ -11,7 +11,7 @@ Load a trick with **Tricks ▸ Load a trick file**, or drop the `.js` file onto 
 | `id` | unique, letters/numbers/dashes |
 | `name` | shown on buttons and menus |
 | `kind` | `brush` · `shape` · `tool` (toolbar) · `filter` · `generator` · `analyser` (Filters menu) · `blend` (layer menu) |
-| `menu` | Filters group (`Blur`, `Time`, `Pitch`, `Space`, `Loudness`, `Colour`, `Transform`, `Make`, `Look`, or your own) |
+| `menu` | Filters group (`Blur`, `Time`, `Pitch`, `Space`, `Loudness`, `Colour`, `Transform`, `Separate`, `Make`, `Look`, or your own) |
 | `icon` | SVG string, 48×48 viewBox |
 | `hint` | one plain sentence for Play mode |
 | `sourceCard` | `{ title, origin, text }` shown in Lab mode |
@@ -51,7 +51,9 @@ The event `e` has `x, y` (view pixels), `frame, bin` (fractional grid position, 
 | `layer(id)` | another layer's `{ L, R }` (read it) |
 | `overlay(data)` | analysers: `{ type: 'polyline', points: [{frame, bin}|null] }` or `{ type: 'marks', frames, b0, b1 }` |
 | `dsp` | `binFreq`, `freqBin`, `vToAmp`, `ampToV`, `ratioToDv`, `semis(n)`, `midiToFreq`, `freqToMidi`, `fft`, `hann`, `onsets`, `rand(seed)`, `smoothstep`, `FPS`, `SR`, `BINS_PER_OCT`, `DB_RANGE` |
-| `app` | main thread only: `toast`, `edit(label, fn)`, `begin/revert/commit/touch`, `getSelection/setSelection`, `requestText`, `pickImage`, `rasterToGrid`, `radiusIn`, `pan`, `blip`, `setTool`, `activeLayer` |
+| `newLayer(name, L, R)` | filters and generators: ask for an extra layer (full `Float32Array(F*B)` grids). It is added only when the user presses "Do it", above the active layer, in the same undo step. "Split notes and hits" uses it for the other half. Main thread only |
+| `grid` | the beat grid `{ bpm, beat, steps, groups, f0, stepFrames, barFrames }`, and `snapTime(frame)` |
+| `app` | main thread only: `toast`, `edit(label, fn)`, `begin/revert/commit/touch`, `getSelection/setSelection`, `requestText`, `pickImage`, `rasterToGrid`, `radiusIn`, `pan`, `blip`, `setTool`, `activeLayer`, `setGrid({ bpm, f0, … })` (analysers get `app` too) |
 
 ## The grid, for the curious
 

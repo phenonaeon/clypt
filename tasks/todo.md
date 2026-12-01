@@ -57,3 +57,28 @@ Full spec: [PLAN.md](../PLAN.md).
 - Web MIDI input
 - Real-time AudioWorklet resynthesis
 - The full CDP WASM node patcher
+
+## New tricks from the user-testing report (2026-11-30)
+
+- [x] Split notes and hits (FitzGerald 2010 median filtering, soft masks, other half on a new layer)
+- [x] Split tone and noise (Serra & Smith 1990: track peaks that last vs. the rest)
+- [x] Endless glide (Shepard 1964 / Risset): glide or semitone steps, up or down
+- [x] Drone from the key (tanpura, Raman 1921 jawari buzz), follows the tonic slider
+- [x] Pluck brush (Karplus–Strong 1983 per-harmonic decay, Jaffe–Smith pluck position)
+- [x] Super-stretch (Paulstretch: windowed power average + decorrelation)
+- [x] Clean the hiss (Boll 1979 spectral subtraction, percentile noise floor)
+- [x] Wobbly machine brush (GENDYN-style mirrored random walks)
+- [x] Phase game (Reich 1965/67): left copy steady, right copy shortened by the drift
+- [x] Ring modulator (sum and difference sidebands, optional carrier on the tonic)
+- [x] Morph (peak pairing + frequency warp + crossfade, Slaney et al. 1996)
+- [x] Voice size (formant shift on the harmonic-peak envelope, pitch kept)
+- [x] Find the tempo (Ellis 2007: band-pooled onset envelope, TPS2, DP beat tracking; sets the beat grid)
+- [x] World tunings: maqam Rast/Bayati (quarter-tone notation) and sléndro/pélog models, also as editable `.scl` files in `tunings/`
+- [x] Chord / arpeggio brush (chords stacked from the current scale; arpeggio on the beat grid)
+- [x] App hooks: `ctx.newLayer` (added on apply, same undo step), `app.setGrid`, analysers get `app`
+
+**Review:**
+- 25/25 DSP checks pass (15 new). Measured: split parts sum to 0.00 dB of the original; hiss −∞ dB with the tone −0.28 dB; 100 BPM clicks → 99.99 BPM, first beat 0.1 frame off; kick/snare groove → 120.01 BPM (and the app demo → 120.4); ring mod 440 Hz ⊗ 100 Hz → 340.7 + 541.6 Hz (nearest bins); morph peak 400 → 410 → 420; super-stretch ×8 → 160 frames; phase copies every 50 and 48 frames; pluck fundamental −60.5 dB after its 2 s ring time.
+- In the app: all 15 appear in the toolbar or Filters menu (new Separate group) and in Play mode; brushes tested with real mouse drags; every filter/generator changes the sound in one undo step and undo restores it exactly; Split puts the other half on a new layer and one undo removes both.
+- Found while testing: the tempo finder first read the demo at half speed (59.7). Fixed with Ellis's band pooling, 20 ms envelope smoothing and TPS2, plus a half/double rule that follows the "probably near" slider.
+- The report said edited imported audio "loses its noise". Measured: white noise re-synthesised from its grid keeps its loudness within 0.5–3 dB, and energy-summing peaks that share a bin changed it by only 0.08 dB, so that change was not kept.

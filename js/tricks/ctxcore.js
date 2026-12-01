@@ -94,6 +94,10 @@ export function createCtx(o) {
     snapTime(frame) { const g = ctx.grid; if (!g) return frame; return g.f0 + Math.round((frame - g.f0) / g.stepFrames) * g.stepFrames; },
     overlays: [],
     overlay(data) { ctx.overlays.push(data); },
+    /** Ask for a new layer holding { L, R } (Float32Array(F*B) each). Added only when the
+     *  trick is applied (not while previewing), in the same undo step. */
+    newLayers: [],
+    newLayer(name, nL, nR, props = {}) { ctx.newLayers.push({ name, L: nL, R: nR, ...props }); },
 
     /**
      * Stamp a soft ellipse centred at (fc, bc) with radii rf (frames), rb (bins).

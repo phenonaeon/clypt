@@ -418,10 +418,20 @@ class App extends Emitter {
     await this.runApply(t, p, token);
   }
   async filterApply(t, p) {
-    this.doc.revert();
-    await this.runApply(t, p);
-    const ok = this.doc.commit();
-    if (!ok) toast('That did not change anything here. Try a bigger setting, or select some sound first.');
+    const doc = this.doc;
+    doc.revert();
+    doc.beginGroup(t.name);
+    let ok = false, added = 0;
+    try {
+      const c = await this.runApply(t, p);
+      ok = doc.commit();
+      // tricks may ask for extra layers (e.g. the other half of a split): same undo step
+      const back = doc.active.id;
+      for (const nl of c?.newLayers || []) { doc.addLayer(nl, doc.indexOf(back) + 1 + added); added++; }
+      if (added) doc.setActive(back);
+    } finally { doc.endGroup(); }
+    if (added) toast(added === 1 ? 'Done. The other part is on a new layer, just above.' : `Done. ${added} new layers were added.`);
+    else if (!ok) toast('That did not change anything here. Try a bigger setting, or select some sound first.');
   }
   async runApply(t, p, token) {
     const doc = this.doc, lay = doc.active, sel = this.selection;
@@ -443,10 +453,12 @@ class App extends Emitter {
     c.app = this.api;
     try { await t.apply(c, p); } catch (e) { toast(`The trick "${t.name}" failed: ${e.message}`); console.error(e); }
     if (c.touched.f1 >= c.touched.f0) doc.changed(lay.id, c.touched.f0, c.touched.f1);
+    return c;
   }
   runAnalyser(t, p) {
     const lay = this.doc.active;
     const c = createCtx({ L: lay.L, R: lay.R, F: this.doc.F, sel: this.selection, params: p, tuning: this.tuningInfo(), grid: this.gridInfo() });
+    c.app = this.api;
     try { t.apply(c, p); } catch (e) { toast(`"${t.name}" failed: ${e.message}`); }
     this.overlays = c.overlays.map(data => ({ layerId: lay.id, data }));
   }
@@ -508,6 +520,12 @@ class App extends Emitter {
       touch: (a, b) => { app.doc.touch(a, b); app.doc.changed(app.doc.active.id, a, b); },
       layerCtx: (sel) => app.activeCtx(sel), activeLayer: () => app.doc.active,
       setTool: (id) => app.tools.select(id),
+      /** Change the beat grid: { bpm, f0, beat, steps, groups, name } (any subset). */
+      setGrid: (g) => {
+        const s = app.doc.project.settings, cur = app.gridInfo();
+        s.grid = { bpm: cur.bpm, beat: cur.beat, steps: cur.steps, groups: cur.groups, f0: cur.f0, name: cur.name, ...g };
+        app.emit('grid'); app.scheduleSave();
+      },
     };
   }
 

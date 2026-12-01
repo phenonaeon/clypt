@@ -18,6 +18,12 @@ export const SCALES = {
   mixolydian:  { name: 'Mixolydian',       cents: steps([0,2,4,5,7,9,10]), period: 1200 },
   wholetone:   { name: 'Whole tone',       cents: steps([0,2,4,6,8,10]), period: 1200 },
   justmajor:   { name: 'Just major',       cents: [1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8].map(r => ratio(r, 1)), period: 1200 },
+  // World tunings. Maqam degrees use the quarter-tone (50 ¢) notation; players inflect them.
+  rast:        { name: 'Maqam Rast',       cents: [0, 200, 350, 500, 700, 900, 1050], period: 1200 },
+  bayati:      { name: 'Maqam Bayati',     cents: [0, 150, 300, 500, 700, 800, 1000], period: 1200 },
+  // Gamelan tunings differ from ensemble to ensemble: these are idealised models
+  slendro:     { name: 'Sléndro (≈ model)', cents: [0, 240, 480, 720, 960], period: 1200 },
+  pelog:       { name: 'Pélog (≈ model)',   cents: [0, 133, 267, 667, 800, 933, 1067], period: 1200 },
   bohlenpierce:{ name: 'Bohlen–Pierce',    cents: Array.from({ length: 13 }, (_, i) => i * ratio(3, 1) / 13), period: ratio(3, 1) },
 };
 

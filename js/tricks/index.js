@@ -8,4 +8,7 @@ export const BUILTIN = [
   './builtin/blends.js',
   './builtin/rhythm.js',
   './builtin/correct.js',
+  './builtin/brushes2.js',
+  './builtin/separate.js',
+  './builtin/make.js',
 ].map(p => new URL(p, import.meta.url).href);

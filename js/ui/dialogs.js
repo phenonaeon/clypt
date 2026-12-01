@@ -6,7 +6,7 @@ import { sourceCard } from './panels.js';
 import { trickTip } from './tips.js';
 import { PITCH_SCALES, TIME_DIRS } from '../axes.js';
 
-const MENU_ORDER = ['Transform', 'Blur', 'Time', 'Pitch', 'Space', 'Loudness', 'Colour', 'Make', 'Look'];
+const MENU_ORDER = ['Transform', 'Blur', 'Time', 'Pitch', 'Space', 'Loudness', 'Colour', 'Separate', 'Make', 'Look'];
 
 export function buildMenus(app) {
   const bar = document.getElementById('menubar');
