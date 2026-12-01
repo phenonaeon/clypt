@@ -58,16 +58,17 @@ export const DENSE_CAP = 0.2;
 /** Build one frame's time segment (length N, centred at N/2) from a row of v values. */
 function toneSegment(row, fr, seg, cap = 0) {
   re.fill(0); im.fill(0);
+  const q = row instanceof Uint8Array ? 1 / 255 : 1; // the worker keeps grids as bytes
   let scale = 1;
   if (cap) {
     let p = 0;
-    for (let b = 0; b < B; b++) { const v = row[b]; if (v > 0.002) { const a = vToAmp(v); p += a * a; } }
+    for (let b = 0; b < B; b++) { const v = row[b] * q; if (v > 0.002) { const a = vToAmp(v); p += a * a; } }
     const rms = Math.sqrt(p / 2);
     if (rms > cap) scale = cap / rms;
   }
   let any = false;
   for (let b = 0; b < B; b++) {
-    const v = row[b];
+    const v = row[b] * q;
     if (v <= 0.002) continue;
     any = true;
     const c = vToAmp(v) * 0.5 * N * scale;
@@ -153,6 +154,7 @@ for (let k = 1; k <= HALF; k++) {
   KHI[k] = freqBin((k + 0.5) * SR / N);
 }
 function targetMag(row, mag) {
+  const qs = row instanceof Uint8Array ? 1 / 255 : 1;
   mag.fill(0);
   for (let k = 1; k < HALF; k++) {
     const lo = KLO[k], hi = KHI[k];
@@ -160,9 +162,9 @@ function targetMag(row, mag) {
     let a = 0;
     if (hi - lo <= 1) {
       const q = Math.min(B - 1, Math.max(0, (lo + hi) / 2)), i = Math.min(B - 2, q | 0), t = q - i;
-      a = vToAmp(row[i] * (1 - t) + row[i + 1] * t);
+      a = vToAmp((row[i] * (1 - t) + row[i + 1] * t) * qs);
     } else {
-      for (let b = Math.max(0, Math.ceil(lo)); b <= Math.min(B - 1, Math.floor(hi)); b++) { const x = vToAmp(row[b]); if (x > a) a = x; }
+      for (let b = Math.max(0, Math.ceil(lo)); b <= Math.min(B - 1, Math.floor(hi)); b++) { const x = vToAmp(row[b] * qs); if (x > a) a = x; }
     }
     mag[k] = a * N / 4;
   }

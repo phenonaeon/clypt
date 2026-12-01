@@ -45,12 +45,36 @@ export class Registry extends Emitter {
   /** Load a user trick from source text (kept as a Blob URL module). */
   async loadSource(src, meta = {}) {
     const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-    try { return await this.loadUrl(url, meta); }
-    catch (e) { URL.revokeObjectURL(url); throw e; }
+    try {
+      await checkModule(url);
+      return await this.loadUrl(url, meta);
+    } catch (e) { URL.revokeObjectURL(url); throw e; }
   }
 
   /** Default values object for a trick's params. */
   defaults(t) { const o = {}; for (const p of t.params) o[p.id] = p.default; return o; }
+}
+
+/**
+ * Load a module through a <script type="module"> first: unlike import(), a syntax or startup
+ * error then reports its line and column. The later import() reuses the same module instance.
+ */
+function checkModule(url) {
+  return new Promise((resolve, reject) => {
+    let err = null;
+    const onErr = (ev) => { if (ev.filename === url) { err = ev; ev.preventDefault(); } };
+    window.addEventListener('error', onErr);
+    const s = document.createElement('script');
+    s.type = 'module'; s.src = url;
+    const done = () => {
+      window.removeEventListener('error', onErr); s.remove();
+      if (err) reject(new Error(`line ${err.lineno}, column ${err.colno}: ${String(err.message).replace(/^Uncaught\s+/, '')}`));
+      else resolve();
+    };
+    s.onload = done;
+    s.onerror = () => { if (!err) err = { lineno: '?', colno: '?', message: 'the file could not be read' }; done(); };
+    document.head.append(s);
+  });
 }
 
 export const registry = new Registry();

@@ -54,8 +54,8 @@ export class AudioEngine {
   }
   syncLayer(id, sig = this.signature(id)) {
     const doc = this.doc, lay = doc.layer(id), F = doc.F;
-    const { L, R } = doc.effectiveRows(id, 0, F - 1);
-    const source = lay.source ? { pcmL: lay.source.pcmL, pcmR: lay.source.pcmR, baseL: lay.source.baseL, baseR: lay.source.baseR } : null;
+    const e = doc.effectiveRows(id, 0, F - 1), L = toBytes(e.L), R = toBytes(e.R);
+    const source = lay.source ? { pcmL: lay.source.pcmL, pcmR: lay.source.pcmR, baseL: toBytes(lay.source.baseL), baseR: toBytes(lay.source.baseR) } : null;
     this.synced.set(id, sig);
     this.pending.delete(id);
     this.worker.postMessage({ type: 'layer', id, F, L, R, source }, [L.buffer, R.buffer]);
@@ -70,7 +70,7 @@ export class AudioEngine {
     this.timer = null;
     for (const [id, [f0, f1]] of this.pending) {
       if (!this.doc.layer(id)) continue;
-      const { L, R } = this.doc.effectiveRows(id, f0, f1);
+      const e = this.doc.effectiveRows(id, f0, f1), L = toBytes(e.L), R = toBytes(e.R);
       this.worker.postMessage({ type: 'patch', id, f0, f1, L, R }, [L.buffer, R.buffer]);
     }
     this.pending.clear();
@@ -99,6 +99,8 @@ export class AudioEngine {
     return this.request({ type: 'mixdown', params, only });
   }
   analyse(pcmL, pcmR, F) { return this.request({ type: 'analyse', pcmL, pcmR, F }); }
+  /** Bytes held by the synth worker (grids, rendered audio, imported recordings). */
+  workerBytes() { return this.request({ type: 'stats' }).then(m => m.bytes); }
 
   // ---- transport ----------------------------------------------------------------------
   head(id, props) {
@@ -108,6 +110,9 @@ export class AudioEngine {
     p.stamp = performance.now();
     this.pos[id] = p;
   }
+  /** Apply layer params exactly on the next bar line of a playhead (sample-accurate, in the audio thread). */
+  scheduleParams(params, { head = 'main', barLen, origin = 0 }) { this.node?.port.postMessage({ type: 'schedule', head, barLen, origin, params }); }
+  unschedule() { this.node?.port.postMessage({ type: 'unschedule' }); }
   dropHead(id) { this.node?.port.postMessage({ type: 'dropHead', id }); delete this.pos[id]; }
   async play(id, props = {}) { await this.resume(); await this.ready; this.flush(); this.head(id, { ...props, playing: true }); }
   stop(id) { this.head(id, { playing: false }); }
@@ -122,9 +127,10 @@ export class AudioEngine {
   }
   fromWorklet(m) {
     if (m.type === 'pos') { const now = performance.now(); this.limit = m.limit ?? 1; for (const [id, p] of Object.entries(m.pos)) this.pos[id] = { ...this.pos[id], ...p, stamp: now }; }
+    if (m.type === 'applied') for (const f of this.listeners) f({ type: 'applied', params: m.params, at: m.at });
     if (m.type === 'ended') { if (this.pos[m.id]) this.pos[m.id].playing = false; for (const f of this.listeners) f({ type: 'ended', id: m.id }); }
   }
-  on(f) { this.listeners.add(f); }
+  on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
 
   // ---- microphone ----------------------------------------------------------------------
   /**
@@ -246,3 +252,10 @@ function makeNoise(ctx) {
   return b;
 }
 export { B };
+
+/** Grid values (0..1) as bytes for the synth worker: a 0.24 dB step, a quarter of the size. */
+function toBytes(a) {
+  const o = new Uint8Array(a.length);
+  for (let i = 0; i < a.length; i++) { const v = a[i]; o[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0; }
+  return o;
+}

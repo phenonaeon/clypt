@@ -56,6 +56,7 @@ export function groundTexture(w, h) {
 export function paint(buf, tex, axes, F, src, mod, i0, i1) {
   const { frameAt, tOff, binLo, binHi, pOff } = axes, P = binLo.length;
   const L = src && src.L, R = src && src.R;
+  const qs = L instanceof Uint8Array ? 1 / 255 : 1; // the combined picture is stored as bytes
   const glow = P > 0 && (binHi[P - 1] - binLo[0]) / P > 0.5; // fewer than 2 px per bin
   for (let i = i0; i <= i1; i++) {
     const fr = Math.floor(frameAt[i]), to = tOff[i];
@@ -79,6 +80,7 @@ export function paint(buf, tex, axes, F, src, mod, i0, i1) {
         const a = Math.max(0, Math.ceil(lo)), z = Math.min(B - 1, Math.floor(hi));
         for (let b = a; b <= z; b++) { if (L[o + b] > l) l = L[o + b]; if (R[o + b] > r) r = R[o + b]; if (mod) { const q = Math.max(mod.L[o + b], mod.R[o + b]); if (q > m) m = q; } }
       }
+      l *= qs; r *= qs;
       const v = l > r ? l : r;
       if (v < 0.015) { buf[k] = m > 0.015 ? LEAF_LUT[(m * 255) | 0] : tex[k]; continue; }
       const pan = l <= 0 ? 1 : r <= 0 ? -1 : PANTAB[Math.round((r - l + 1) * 0.5 * (D_STEPS - 1))];

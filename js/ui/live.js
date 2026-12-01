@@ -75,13 +75,28 @@ export function enterLive(app) {
     addR.onclick = () => app.openRhythms();
     pads.append(h('div', { class: 'padwrap' }, addR));
   };
+  // Taps on the bar are scheduled in the audio thread, so they land on the exact sample of the
+  // bar line; the page only updates the pad when the worklet reports the change happened.
   function toggle(l) {
     const next = !(L.pending.has(l.id) ? L.pending.get(l.id) : l.visible);
-    if (L.quant && app.audio.isPlaying('main')) { if (next === l.visible) L.pending.delete(l.id); else L.pending.set(l.id, next); render(); }
-    else { L.pending.delete(l.id); app.doc.setProp(l.id, 'visible', next); }
+    if (L.quant && app.audio.isPlaying('main')) {
+      if (next === l.visible) L.pending.delete(l.id); else L.pending.set(l.id, next);
+      const gi = g();
+      app.audio.scheduleParams({ [l.id]: { mute: !next } }, { head: 'main', barLen: gi.barFrames * H, origin: app.liveLoop[0] * H });
+      render();
+    } else { L.pending.delete(l.id); app.doc.setProp(l.id, 'visible', next); }
   }
+  const offApplied = app.audio.on((m) => {
+    if (m.type !== 'applied' || !L) return;
+    let any = false;
+    for (const [id, p] of Object.entries(m.params)) {
+      if (!('mute' in p) || !L.pending.has(id)) continue;
+      L.pending.delete(id); app.doc.setProp(id, 'visible', !p.mute); any = true;
+    }
+    if (any) render();
+  });
   L.toggleIndex = (i) => { const ls = app.doc.layers.filter(l => !app.doc.isModifier(l)); if (ls[i]) toggle(ls[i]); };
-  L.offs = [app.doc.on('structure', render), app.doc.on('prop', ({ key }) => { if (key !== 'gain') render(); }), app.on('grid', setLoop)];
+  L.offs = [app.doc.on('structure', render), app.doc.on('prop', ({ key }) => { if (key !== 'gain') render(); }), app.on('grid', setLoop), offApplied];
   render();
 
   // ---- loop recording -------------------------------------------------------------------
@@ -136,12 +151,13 @@ export function enterLive(app) {
     const [a, b] = app.liveLoop, gi = g();
     const playing = app.audio.isPlaying('main');
     const pos = app.audio.frameOf('main');
-    const bar = Math.floor((pos - a) / gi.barFrames);
-    if (L.pending.size && (!playing || (L.lastBar !== null && bar !== L.lastBar))) {
+    // launches happen in the audio thread; if playback stops first, apply what was waiting now
+    if (L.pending.size && !playing) {
+      app.audio.unschedule();
       for (const [id, v] of L.pending) app.doc.setProp(id, 'visible', v);
       L.pending.clear(); render();
     }
-    L.lastBar = bar;
+    void gi;
     prog.firstChild.style.width = `${Math.max(0, Math.min(100, (pos - a) / (b - a) * 100))}%`;
     play.innerHTML = icon(playing ? 'stop' : 'play'); play.classList.toggle('playing', playing);
     if (L.rec) cutPasses(L.rec);
@@ -155,6 +171,7 @@ export function enterLive(app) {
 export function leaveLive(app) {
   if (!L) return;
   if (L.rec) { const r = L.rec; L.rec = null; r.stop(); }
+  app.audio.unschedule();
   cancelAnimationFrame(L.raf);
   L.offs.forEach(off => off());
   L.sheet.remove();

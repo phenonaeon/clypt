@@ -102,7 +102,17 @@ const rms = (x, a = 0, z = x.length) => { let s = 0; for (let i = a; i < z; i++)
   check('A solid wall of paint stays below full scale (RMS ≤ −13 dB)', db <= -13 && pk < 1.2, `RMS ${db.toFixed(1)} dBFS, peak ${pk.toFixed(2)}`);
 }
 
-// 8. Render speed
+// 8. Byte grids (what the synth worker stores) sound the same as float grids
+{
+  const F = 160, Lf = new Float32Array(F * B), Rf = new Float32Array(F * B);
+  for (let f = 0; f < F; f++) for (const [b, v] of [[300, 0.73], [431, 0.61], [520, 0.47]]) { Lf[f * B + b] = v; Rf[f * B + b] = v; }
+  const q = (a) => Uint8Array.from(a, v => Math.round(v * 255));
+  const a = renderRange({ L: Lf, R: Rf, F }, 0, F - 1), b = renderRange({ L: q(Lf), R: q(Rf), F }, 0, F - 1);
+  const db = 20 * Math.log10(rms(b.L, 8 * H, (F - 8) * H) / rms(a.L, 8 * H, (F - 8) * H));
+  check('8-bit grids render within 0.15 dB of float grids', Math.abs(db) < 0.15, `level difference ${db.toFixed(3)} dB (a quarter of the memory)`);
+}
+
+// 9. Render speed
 {
   const F = 172, L = new Float32Array(F * B), R = new Float32Array(F * B);
   for (let f = 0; f < F; f++) for (let b = 200; b < 400; b += 3) { L[f * B + b] = 0.6; R[f * B + b] = 0.6; }

@@ -1,25 +1,43 @@
 // CLYPT player: holds each layer's rendered PCM and mixes any number of playheads.
 // PCM arrives from the synth worker on a dedicated port, so edits are heard while playing.
+// Layer audio is kept as 16-bit (half the memory of float; the mix itself is float).
+const S16 = 1 / 32767;
+function toInt16(src, dst, at, n) {
+  for (let i = 0; i < n; i++) { const x = src[i]; dst[at + i] = x >= 1 ? 32767 : x <= -1 ? -32767 : Math.round(x * 32767); }
+}
 class ClyptPlayer extends AudioWorkletProcessor {
   constructor() {
     super();
     this.layers = new Map();
     this.heads = new Map();
+    this.sched = [];   // param changes waiting for a bar line: { head, target, wrap, params }
     this.tick = 0;
     this.port.onmessage = (e) => this.control(e.data);
   }
   pcm(m) {
     if (m.type === 'alloc') {
       const old = this.layers.get(m.id);
-      const lay = old && old.L.length === m.length ? old : { L: new Float32Array(m.length), R: new Float32Array(m.length), gain: old?.gain ?? 1, mute: old?.mute ?? false, solo: old?.solo ?? false };
+      const lay = old && old.L.length === m.length ? old : { L: new Int16Array(m.length), R: new Int16Array(m.length), gain: old?.gain ?? 1, mute: old?.mute ?? false, solo: old?.solo ?? false };
       this.layers.set(m.id, lay);
     } else if (m.type === 'pcm') {
       const lay = this.layers.get(m.id); if (!lay) return;
       const n = Math.min(m.L.length, lay.L.length - m.start);
       if (n <= 0) return;
-      lay.L.set(n === m.L.length ? m.L : m.L.subarray(0, n), m.start);
-      lay.R.set(n === m.R.length ? m.R : m.R.subarray(0, n), m.start);
+      toInt16(m.L, lay.L, m.start, n); toInt16(m.R, lay.R, m.start, n);
     } else if (m.type === 'remove') this.layers.delete(m.id);
+  }
+  /** Queue params to apply exactly on the next bar line of a playhead (or now if stopped). */
+  schedule(m) {
+    const h = this.heads.get(m.head);
+    if (!h || !h.playing) { this.apply(m.params); return; }
+    const k = Math.floor((h.pos - m.origin) / m.barLen) + 1;
+    let target = m.origin + k * m.barLen, wrap = false;
+    if (h.loop && target >= h.loop[1] - 0.5) { target = h.loop[0]; wrap = true; } // the loop start is the next bar
+    this.sched.push({ head: m.head, target, wrap, params: m.params });
+  }
+  apply(params, at = null) {
+    for (const [id, p] of Object.entries(params)) { const l = this.layers.get(id); if (l) Object.assign(l, p); }
+    this.port.postMessage({ type: 'applied', params, at });
   }
   control(m) {
     switch (m.type) {
@@ -37,36 +55,59 @@ class ClyptPlayer extends AudioWorkletProcessor {
         break;
       }
       case 'dropHead': this.heads.delete(m.id); break;
+      case 'schedule': this.schedule(m); break;
+      case 'unschedule': this.sched = []; break;
     }
+  }
+  list(h) {
+    let anySolo = false;
+    for (const l of this.layers.values()) if (l.solo) { anySolo = true; break; }
+    const out = [];
+    for (const [id, l] of this.layers) {
+      if (h.only && !h.only.has(id)) continue;
+      if (h.exclude && h.exclude.has(id)) continue;
+      if (l.mute || (anySolo && !l.solo)) continue;
+      out.push(l);
+    }
+    return out;
   }
   process(_in, outputs) {
     const out = outputs[0], oL = out[0], oR = out[1] || out[0], n = oL.length;
     oL.fill(0); if (oR !== oL) oR.fill(0);
-    let anySolo = false, maxLen = 0;
-    for (const l of this.layers.values()) { if (l.solo) anySolo = true; if (l.L.length > maxLen) maxLen = l.L.length; }
+    let maxLen = 0;
+    for (const l of this.layers.values()) if (l.L.length > maxLen) maxLen = l.L.length;
     for (const [hid, h] of this.heads) {
       if (!h.playing) continue;
-      const list = [];
-      for (const [id, l] of this.layers) {
-        if (h.only && !h.only.has(id)) continue;
-        if (h.exclude && h.exclude.has(id)) continue;
-        if (l.mute || (anySolo && !l.solo)) continue;
-        list.push(l);
-      }
+      let list = this.list(h);
       const end = h.loop ? h.loop[1] : maxLen;
+      const mine = this.sched.length ? this.sched.filter(e => e.head === hid) : null;
       for (let s = 0; s < n; s++) {
         const i = h.pos | 0, t = h.pos - i;
         let a = 0, b = 0;
         for (const l of list) {
           if (i + 1 >= l.L.length) continue;
-          a += (l.L[i] + (l.L[i + 1] - l.L[i]) * t) * l.gain;
-          b += (l.R[i] + (l.R[i + 1] - l.R[i]) * t) * l.gain;
+          const g = l.gain * S16;
+          a += (l.L[i] + (l.L[i + 1] - l.L[i]) * t) * g;
+          b += (l.R[i] + (l.R[i + 1] - l.R[i]) * t) * g;
         }
         oL[s] += a; oR[s] += b;
+        const before = h.pos;
         h.pos += h.speed;
+        let wrapped = false;
         if (h.pos >= end) {
-          if (h.loop) h.pos = h.loop[0] + (h.pos - end);
+          if (h.loop) { h.pos = h.loop[0] + (h.pos - end); wrapped = true; }
           else { h.playing = false; h.pos = 0; this.port.postMessage({ type: 'ended', id: hid }); break; }
+        }
+        // bar-quantised launches land on this exact sample
+        if (mine && mine.length) {
+          let changed = false;
+          for (let k = mine.length - 1; k >= 0; k--) {
+            const e = mine[k];
+            if ((e.wrap && wrapped) || (!e.wrap && before < e.target && h.pos >= e.target) || (!e.wrap && wrapped && e.target <= h.pos)) {
+              this.apply(e.params, h.pos); mine.splice(k, 1); this.sched.splice(this.sched.indexOf(e), 1); changed = true;
+            }
+          }
+          if (changed) list = this.list(h);
         }
       }
     }

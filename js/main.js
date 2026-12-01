@@ -65,7 +65,8 @@ class App extends Emitter {
     this.setMode(LS.get('clypt.mode', 'play'), true);
     buildMenus(this); buildToolbar(this); buildOptions(this); buildPanel(this);
     this.wireTop(); this.wireKeys(); this.wireDrop(); installTips();
-    this.tools.select(LS.get('clypt.tool', 'brush'));
+    // Play mode (children) always starts on the Brush; Lab remembers the last tool
+    this.tools.select(this.isLab() ? LS.get('clypt.tool', 'brush') : 'brush');
     if (!this.tools.current) this.tools.select('brush');
     this.on('tool', (t) => LS.set('clypt.tool', t.id));
     this.on('tuning', () => { this._tunKey = null; this.scheduleSave(); });
@@ -93,7 +94,7 @@ class App extends Emitter {
       // what is already stored in the browser for this picture (nothing, for a new one)
       this.saveTrack = this._pendingTrack || io.newTrack();
       this._pendingTrack = null; this._compQ = null;
-      this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
+      this.composite = { L: new Uint8Array(doc.F * B), R: new Uint8Array(doc.F * B) };
       this.updateComposite(0, doc.F - 1);
       this.audio.setRender({ ...doc.project.settings.render });
       for (const [id, v] of this.views) if (id !== 'main') { v.destroy(); this.views.delete(id); }
@@ -109,7 +110,7 @@ class App extends Emitter {
     });
     doc.on('structure', (reason) => {
       const resized = !this.composite || this.composite.L.length !== doc.F * B;
-      if (resized) this.composite = { L: new Float32Array(doc.F * B), R: new Float32Array(doc.F * B) };
+      if (resized) this.composite = { L: new Uint8Array(doc.F * B), R: new Uint8Array(doc.F * B) };
       // resizes and structural undos can swap grid arrays: store every layer again
       if (reason === 'resize' || reason === 'undo') for (const l of doc.layers) io.markDirty(this.saveTrack, l.id);
       for (const v of this.views.values()) { v.axes.clampRange(doc.F); v.axes.build(); }
@@ -142,15 +143,21 @@ class App extends Emitter {
       if (!l.visible || doc.isModifier(l)) return;
       const mods = doc.modifiersOf(i).map(m => ({ m, bl: doc.blendLookup(m.blend) })).filter(x => x.bl);
       const LL = l.L, LR = l.R;
+      // the combined picture is display-only, so it is kept as bytes (v * 255)
       if (!mods.length) {
-        for (let k = a; k < z; k++) { const x = LL[k], y = LR[k]; if (x > CL[k]) CL[k] = x; if (y > CR[k]) CR[k] = y; }
+        for (let k = a; k < z; k++) {
+          const x = LL[k], y = LR[k];
+          if (x > 0) { const q = x >= 1 ? 255 : (x * 255 + 0.5) | 0; if (q > CL[k]) CL[k] = q; }
+          if (y > 0) { const q = y >= 1 ? 255 : (y * 255 + 0.5) | 0; if (q > CR[k]) CR[k] = q; }
+        }
         return;
       }
       for (let k = a; k < z; k++) {
         let x = LL[k], y = LR[k];
         if (x <= 0 && y <= 0) continue;
         for (const { m, bl } of mods) { x = bl.combine(x, m.L[k], m.gain); y = bl.combine(y, m.R[k], m.gain); }
-        if (x > CL[k]) CL[k] = x; if (y > CR[k]) CR[k] = y;
+        if (x > 0) { const q = x >= 1 ? 255 : (x * 255 + 0.5) | 0; if (q > CL[k]) CL[k] = q; }
+        if (y > 0) { const q = y >= 1 ? 255 : (y * 255 + 0.5) | 0; if (q > CR[k]) CR[k] = q; }
       }
     });
   }
@@ -606,8 +613,11 @@ class App extends Emitter {
         const s = off.createBufferSource(); s.buffer = buf; s.connect(off.destination); s.start(); buf = await off.startRendering();
       }
       const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
-      await this.importPcmLayer(L, R, file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Sound', 0, true);
-      toast('Here it is. Parts you leave alone play the original recording exactly; parts you paint on are rebuilt from the picture.', 6000);
+      const lay = await this.importPcmLayer(L, R, file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Sound', 0, true);
+      const cut = lay && lay.cutSeconds;
+      toast(cut
+        ? `This sound is ${(L.length / SR).toFixed(1)} s long, but a picture can be at most 60 s, so the first ${(this.doc.F / FPS).toFixed(0)} s came in and the last ${cut.toFixed(1)} s were left out.`
+        : 'Here it is. Parts you leave alone play the original recording exactly; parts you paint on are rebuilt from the picture.', cut ? 9000 : 6000);
     } catch (e) { toast('That sound could not be read. Try a WAV or MP3 file.'); console.error(e); }
   }
   /** Turn PCM (at SR) into a new layer starting at sample `offset`. Grows the canvas if allowed. */
@@ -619,7 +629,11 @@ class App extends Emitter {
     let pcmR = pcmL;
     if (R && R !== L) { pcmR = new Float32Array(len); pcmR.set(R.subarray(0, n), offset); }
     const res = await this.audio.analyse(pcmL, pcmR, F);
-    return this.doc.addLayer({ name, L: res.L, R: res.R, source: { pcmL, pcmR, baseL: res.L.slice(), baseR: res.R.slice() } });
+    const lay = this.doc.addLayer({ name, L: res.L, R: res.R, source: { pcmL, pcmR, baseL: res.L.slice(), baseR: res.R.slice() } });
+    // tell the caller how much did not fit (not stored with the layer)
+    const cut = (L.length - n) / SR;
+    Object.defineProperty(lay, 'cutSeconds', { value: cut > 0.05 ? cut : 0, enumerable: false, configurable: true });
+    return lay;
   }
   /** Finish a microphone take: line it up with what was playing, or put it at the selection/start. */
   async addRecording(take) {
@@ -632,7 +646,7 @@ class App extends Emitter {
     this._takes = (this._takes || 0) + 1;
     const lay = await this.importPcmLayer(src, srcR, `Take ${this._takes}`, offset, mainPos === null);
     let peak = 0; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]));
-    toast(`${lay.name} is in (${(L.length / SR).toFixed(1)} s${mainPos !== null ? `, lined up with the music, ${Math.round(lat / SR * 1000)} ms latency removed` : ''}).${peak < 0.02 ? ' It was very quiet. Move closer to the microphone.' : ''}`, 6000);
+    toast(`${lay.name} is in (${(L.length / SR).toFixed(1)} s${mainPos !== null ? `, lined up with the music, ${Math.round(lat / SR * 1000)} ms latency removed` : ''}).${lay.cutSeconds ? ` The last ${lay.cutSeconds.toFixed(1)} s ran past the end of the picture and were left out.` : ''}${peak < 0.02 ? ' It was very quiet. Move closer to the microphone.' : ''}`, 6000);
     return lay;
   }
   /** Run a trick on the active layer as one undoable step (used by the recorder and Live mode). */
