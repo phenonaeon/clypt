@@ -82,3 +82,18 @@ Full spec: [PLAN.md](../PLAN.md).
 - In the app: all 15 appear in the toolbar or Filters menu (new Separate group) and in Play mode; brushes tested with real mouse drags; every filter/generator changes the sound in one undo step and undo restores it exactly; Split puts the other half on a new layer and one undo removes both.
 - Found while testing: the tempo finder first read the demo at half speed (59.7). Fixed with Ellis's band pooling, 20 ms envelope smoothing and TPS2, plus a half/double rule that follows the "probably near" slider.
 - The report said edited imported audio "loses its noise". Measured: white noise re-synthesised from its grid keeps its loudness within 0.5–3 dB, and energy-summing peaks that share a bin changed it by only 0.08 dB, so that change was not kept.
+
+## Smaller UI improvements from the report (2026-11-30)
+
+- [x] Three-step first-run guide in Play mode (play → draw → pick a colour); advances on the real action, Skip/Next, remembered; Help ▸ "Show me the 3 steps again"
+- [x] Safe-volume meter next to the transport (peak after the limiter; turns yellow when the limiter is working); a thin line under the top bar on phones
+- [x] Undo history card under the layers: click a step to go back or forward to it
+- [x] Layer thumbnails (a strip under each layer name, redrawn at most twice a second)
+- [x] Overview strip when zoomed in: shows the whole picture, the visible window and the playhead; click or drag to move
+- [x] View ▸ "Turn button sounds off/on" (remembered; drawing still makes sound)
+- [x] File ▸ Export the selected part (WAV), Export every layer (separate WAVs, into a chosen folder where supported), Export a video of it playing (canvas + audio, MP4 or WebM)
+- [x] Exports pass through the same −1 dBFS safety limiter as playback
+
+**Review:** guide steps advanced 1 → 2 → 3 → closed on play, a stroke and a colour change; meter 69 % while playing the demo; history jump back 2 and forward again; overview hidden at full view, shown when zoomed, click jumps, drag moves, no stray paint; loop WAV exactly 1 s (176,172 bytes); stems one file per layer; video 1280×720, 12.21 s with sound peaking at 0.58 (live output 0.55); button sounds make no oscillator when off; phone top bar 375/375 px. 25/25 DSP checks.
+- Found while testing: the overview strip first covered the whole canvas (an older `.stage canvas` rule won); pointer capture threw for synthetic pointers and stopped the drag; the meter pushed the phone top bar to 413 px. All fixed.
+- Not tested: a real phone's touch on the overview strip; video in Safari/Firefox (Chrome recorded MP4).

@@ -115,8 +115,10 @@ class ClyptPlayer extends AudioWorkletProcessor {
     // clipper is only a backstop
     const ceil = 0.89, rel = this.rel || (this.rel = 1 - Math.exp(-1 / (0.15 * sampleRate)));
     let g = this.g ?? 1;
+    this.pkMax ??= 0;
     for (let s = 0; s < n; s++) {
       const pk = Math.max(Math.abs(oL[s]), Math.abs(oR[s]));
+      if (pk > this.pkMax) this.pkMax = pk;
       const want = pk * g > ceil ? ceil / pk : 1;
       g = want < g ? want : g + (1 - g) * rel;
       if (pk * g > ceil) g = ceil / pk;
@@ -130,8 +132,8 @@ class ClyptPlayer extends AudioWorkletProcessor {
       this.tick = 0;
       const pos = {};
       for (const [id, h] of this.heads) pos[id] = { pos: h.pos, playing: h.playing };
-      this.port.postMessage({ type: 'pos', pos, limit: this.minG ?? 1 });
-      this.minG = 1;
+      this.port.postMessage({ type: 'pos', pos, limit: this.minG ?? 1, peak: this.pkMax });
+      this.minG = 1; this.pkMax = 0;
     }
     return true;
   }

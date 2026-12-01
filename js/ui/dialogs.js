@@ -29,6 +29,9 @@ export function buildMenus(app) {
       sep(),
       item('Export sound (WAV)', () => app.exportWav(false)),
       item('Export this layer (WAV)', () => app.exportWav(true)),
+      item('Export the selected part (WAV)', () => app.exportLoop()),
+      item('Export every layer (separate WAVs)', () => app.exportStems()),
+      item('Export a video of it playing…', () => app.exportVideo()),
       item('Export picture (PNG)', () => app.exportPng()),
     ],
     Edit: () => [
@@ -51,6 +54,7 @@ export function buildMenus(app) {
       item(app.doc.project.settings.tilesOn ? 'Back to one canvas' : 'Split into tiles', () => app.toggleTiles()),
       item(app.linked() ? 'Unlink tiles (each plays alone)' : 'Link tiles (play together)', () => app.setLinked(!app.linked())),
       item('Show everything (reset zoom)', () => app.resetZoom(), '0'),
+      item(app.audio.buttonSounds === false ? 'Turn button sounds on' : 'Turn button sounds off', () => app.setButtonSounds(app.audio.buttonSounds === false)),
       sep(),
       item(app.isLab() ? 'Play mode (simple)' : 'Lab mode (all the numbers)', () => app.setMode(app.isLab() ? 'play' : 'lab'), 'Tab'),
     ],
@@ -73,6 +77,7 @@ export function buildMenus(app) {
       item('How to write a trick', () => openTrickHelp(app)),
     ],
     Help: () => [
+      item('Show me the 3 steps again', () => app.startGuide()),
       item('How CLYPT works', () => openHelp(app)),
       item('Keyboard shortcuts', () => openKeys()),
     ],

@@ -10,6 +10,7 @@ import { defaultAxes } from './axes.js';
 import { Tools } from './tools.js';
 import { SCALES, scaleBins, parseScl } from './dsp/tuning.js';
 import { encodeWav } from './dsp/wav.js';
+import { startGuide, buildOverview, exportLoop, exportStems, exportVideo } from './ui/extras.js';
 import { idb } from './store/idb.js';
 import * as io from './store/project-io.js';
 import { h, toast, modal } from './ui/controls.js';
@@ -54,6 +55,7 @@ class App extends Emitter {
     }
     this.audio = new AudioEngine(this.doc);
     this.audio.on((m) => { if (m.type === 'ended') this.emit('transport'); });
+    this.audio.buttonSounds = LS.get('clypt.buttonSounds', true);
     this.wireDoc();
     // restore the last picture, or start with the example
     let restored = false;
@@ -71,7 +73,7 @@ class App extends Emitter {
     this.on('tool', (t) => LS.set('clypt.tool', t.id));
     this.on('tuning', () => { this._tunKey = null; this.scheduleSave(); });
     this.layoutViews();
-    if (this.firstRun) this.showWelcome();
+    if (this.firstRun) { if (this.isLab()) this.showWelcome(); else startGuide(this); }
     // leaving the page: start the save right away, even if another one is still running
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveNow(true, true); });
     window.addEventListener('pagehide', () => this.saveNow(true, true));
@@ -191,7 +193,7 @@ class App extends Emitter {
   // ---- views and tiles ---------------------------------------------------------------
   layoutViews() {
     const box = document.getElementById('views');
-    if (!this.mainView) { this.mainView = new View(this, { kind: 'main' }); this.views.set('main', this.mainView); }
+    if (!this.mainView) { this.mainView = new View(this, { kind: 'main' }); this.views.set('main', this.mainView); this.overview = buildOverview(this, this.mainView); }
     const want = this.doc.layers.filter(l => l.tiled);
     for (const [id, v] of this.views) if (id !== 'main' && !want.find(l => l.id === id)) { this.audio.dropHead(v.transport); v.destroy(); this.views.delete(id); }
     const order = [this.mainView];
@@ -272,6 +274,7 @@ class App extends Emitter {
       const p = this.audio.isPlaying(this.headFor(v.transport)), b = v.el.querySelector('.v-play');
       if (b.dataset.state !== String(p)) { b.dataset.state = String(p); b.innerHTML = icon(p ? 'stop' : 'play'); }
     }
+    this.meter?.update(); this.overview?.draw();
     const clock = document.getElementById('clock');
     if (clock && this.isLab()) clock.textContent = `${(this.audio.frameOf('main') / FPS).toFixed(2)} s`;
   }
@@ -690,6 +693,11 @@ class App extends Emitter {
     const name = `${(onlyLayer ? this.doc.active.name : this.doc.project.name || 'clypt').replace(/[^\w\- ]+/g, '').trim() || 'clypt'}.wav`;
     this.reportSave(await io.saveBlob(blob, name, null, [{ description: 'WAV sound', accept: { 'audio/wav': ['.wav'] } }]), name);
   }
+  exportLoop() { return exportLoop(this); }
+  exportStems() { return exportStems(this); }
+  exportVideo() { return exportVideo(this); }
+  startGuide() { startGuide(this, true); }
+  setButtonSounds(on) { this.audio.buttonSounds = on; LS.set('clypt.buttonSounds', on); toast(on ? 'Buttons make their little sounds again.' : 'Buttons are quiet now. Your drawing still makes sound.'); }
   async exportPng() {
     const blob = await new Promise(res => this.mainView.spec.toBlob(res, 'image/png'));
     const name = `${(this.doc.project.name || 'clypt').replace(/[^\w\- ]+/g, '').trim() || 'clypt'}.png`;

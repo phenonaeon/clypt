@@ -2,6 +2,7 @@
 import { h, control, toast, popover } from './controls.js';
 import { icon } from './icons.js';
 import { trickTip } from './tips.js';
+import { historyCard, drawThumb, wireThumbs, buildMeter } from './extras.js';
 import { panCss } from '../render.js';
 import { SCALES } from '../dsp/tuning.js';
 import { binFreq, noteName, FPS, DB_RANGE, midiToFreq, cellPan } from '../config.js';
@@ -168,7 +169,9 @@ export function sourceCard(t) {
 
 export function buildPanel(app) {
   const panel = document.getElementById('panel');
-  let infoEl = null;
+  let infoEl = null, hist = null;
+  wireThumbs(app);
+  if (!app.meter) { app.meter = buildMeter(app); document.getElementById('clock').before(app.meter.el); }
   const render = () => {
     panel.innerHTML = '';
     const doc = app.doc, lab = app.isLab();
@@ -196,7 +199,9 @@ export function buildPanel(app) {
       solo.onclick = () => doc.setProp(l.id, 'solo', !l.solo);
       const tile = h('button', { class: 'iconbtn sm' + (l.tiled ? ' on' : ''), 'data-tip': 'Own tile\nGives this layer its own live canvas next to the main one. You can also drag the layer onto the canvas.', 'aria-label': 'Tile', html: icon('tiles') });
       tile.onclick = () => doc.setProp(l.id, 'tiled', !l.tiled);
-      row.append(chip, nm, h('span', { class: 'btns' }, eye, solo, tile));
+      const thumb = h('canvas', { class: 'thumb', width: 200, height: 18, 'data-id': l.id, 'aria-hidden': 'true' });
+      drawThumb(thumb, l, doc.F);
+      row.append(chip, nm, h('span', { class: 'btns' }, eye, solo, tile), thumb);
       const vol = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: l.gain, 'aria-label': mod ? 'Strength' : 'Volume', 'data-tip': mod ? 'Strength\nHow strongly this layer shapes the one below it.' : 'Volume\nHow loud this layer is in the mix.' });
       let volStart = null;
       vol.oninput = () => { if (volStart === null) volStart = l.gain; doc.setProp(l.id, 'gain', +vol.value, false); };
@@ -216,6 +221,8 @@ export function buildPanel(app) {
       mk('dup', 'Copy layer', () => doc.duplicateLayer(a.id)),
       mk('trash', 'Delete layer', () => { if (!doc.removeLayer(a.id)) toast('You need at least one layer.'); }, doc.layers.length < 2));
     panel.append(acts);
+    hist?.dispose(); hist = historyCard(app);
+    panel.append(hist);
 
     // Lab cards
     if (lab) {

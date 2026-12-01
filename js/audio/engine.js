@@ -126,7 +126,7 @@ export class AudioEngine {
     return s / H;
   }
   fromWorklet(m) {
-    if (m.type === 'pos') { const now = performance.now(); this.limit = m.limit ?? 1; for (const [id, p] of Object.entries(m.pos)) this.pos[id] = { ...this.pos[id], ...p, stamp: now }; }
+    if (m.type === 'pos') { const now = performance.now(); this.limit = m.limit ?? 1; this.peak = m.peak ?? 0; for (const [id, p] of Object.entries(m.pos)) this.pos[id] = { ...this.pos[id], ...p, stamp: now }; }
     if (m.type === 'applied') for (const f of this.listeners) f({ type: 'applied', params: m.params, at: m.at });
     if (m.type === 'ended') { if (this.pos[m.id]) this.pos[m.id].playing = false; for (const f of this.listeners) f({ type: 'ended', id: m.id }); }
   }
@@ -235,6 +235,7 @@ export class AudioEngine {
   }
   /** A short "plip" so toolbar buttons can make their sound. */
   async blip(partials, dur = 0.18) {
+    if (this.buttonSounds === false) return;
     await this.resume(); await this.ready;
     const t = this.ctx.currentTime, g = this.ctx.createGain();
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
